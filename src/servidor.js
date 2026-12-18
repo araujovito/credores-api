@@ -1,0 +1,129 @@
+'use strict'
+const http = require('node:http')
+const crypto = require('node:crypto')
+const { chaveApiValida } = require('./cripto')
+const { ErroServico } = require('./servico')
+
+const LIMITE_JSON = 64 * 1024
+const OPERADOR = /^[\w.@:+-]{1,100}$/
+
+// [método, padrão, nome da operação no serviço, preparo dos argumentos]
+const ROTAS = [
+  ['GET', '/v1/fontes', (s) => ({ fontes: s.situacaoFontes() })],
+  ['POST', '/v1/autorizacoes', (s, r) => s.registrarAutorizacao(r.operador, r.corpo), 201],
+  ['GET', '/v1/autorizacoes/:id', (s, r) => s.obterAutorizacao(r.operador, r.p.id)],
+  ['GET', '/v1/autorizacoes/:id/termo', (s, r) => arquivo(s.obterTermo(r.operador, r.p.id))],
+  ['POST', '/v1/autorizacoes/:id/revogacao', (s, r) => s.revogarAutorizacao(r.operador, r.p.id, r.corpo)],
+  ['POST', '/v1/analises', async (s, r) => {
+    const a = await s.executarAnalise(r.operador, r.corpo)
+    return a.reaproveitada ? a : { status: 201, corpo: a }
+  }],
+  ['GET', '/v1/analises', (s, r) => ({ analises: s.listarAnalises(r.operador, r.q) })],
+  ['GET', '/v1/analises/:id', (s, r) => s.obterAnalise(r.operador, r.p.id)],
+  ['GET', '/v1/analises/:id/documentos/:doc', (s, r) => arquivo(s.obterDocumento(r.operador, r.p.id, r.p.doc))],
+  ['POST', '/v1/analises/:id/revisao', (s, r) => s.revisarAnalise(r.operador, r.p.id, r.corpo)],
+  ['POST', '/v1/titulares/acesso', (s, r) => s.dadosDoTitular(r.operador, r.corpo)],
+  ['POST', '/v1/titulares/eliminacao', (s, r) => s.eliminarTitular(r.operador, r.corpo)],
+  ['POST', '/v1/manutencao/expurgo', (s, r) => s.expurgar(r.operador)],
+  ['GET', '/v1/metricas', (s, r) => s.metricas(r.operador, r.q)],
+  ['GET', '/v1/auditoria', (s, r) => ({ eventos: s.listarAuditoria(r.operador, r.q) })],
+].map(([metodo, padrao, fn, status = 200]) => ({
+  metodo, fn, status,
+  regex: new RegExp('^' + padrao.replace(/:(\w+)/g, '(?<$1>[A-Za-z0-9-]{1,64})') + '$'),
+}))
+
+const arquivo = doc => ({ arquivo: doc })
+
+function responderJson(res, status, corpo) {
+  const dados = JSON.stringify(corpo)
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(dados) })
+  res.end(dados)
+}
+
+function lerCorpo(req, limite) {
+  return new Promise((ok, falhar) => {
+    const tipo = (req.headers['content-type'] || '').split(';')[0].trim()
+    if (tipo !== 'application/json') return falhar(new ErroServico(415, 'tipo_nao_suportado', 'Envie Content-Type: application/json.'))
+    const grande = () => new ErroServico(413, 'corpo_grande', 'Corpo da requisição acima do limite.')
+    if (Number(req.headers['content-length']) > limite * 4) { req.destroy(); return falhar(grande()) }
+    const partes = []
+    let tamanho = 0
+    req.on('data', parte => {
+      tamanho += parte.length
+      if (tamanho <= limite) partes.push(parte)
+      else if (tamanho > limite * 4) req.destroy() // descarta o excesso; corta só abuso evidente
+    })
+    req.on('end', () => {
+      if (tamanho > limite) return falhar(grande())
+      if (!tamanho) return ok({})
+      try { ok(JSON.parse(Buffer.concat(partes).toString('utf8'))) } catch { falhar(new ErroServico(400, 'json_invalido', 'JSON inválido.')) }
+    })
+    req.on('error', falhar)
+  })
+}
+
+function criarServidor({ servico, config, log = console }) {
+  const limiteAutorizacao = Math.ceil(config.limiteDocumentoBytes * 4 / 3) + LIMITE_JSON
+
+  return http.createServer(async (req, res) => {
+    const inicio = Date.now()
+    const idRequisicao = crypto.randomUUID()
+    res.setHeader('cache-control', 'no-store')
+    res.setHeader('x-content-type-options', 'nosniff')
+    res.setHeader('x-requisicao', idRequisicao)
+    const url = new URL(req.url, 'http://local')
+    let operador = '-'
+    res.on('finish', () => log.info?.(`${new Date().toISOString()} ${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - inicio}ms operador=${operador} req=${idRequisicao}`))
+
+    try {
+      if (req.method === 'GET' && url.pathname === '/saude') return responderJson(res, 200, { ok: true })
+
+      const autorizacao = req.headers.authorization || ''
+      const chave = autorizacao.startsWith('Bearer ') ? autorizacao.slice(7) : ''
+      if (!chaveApiValida(chave, config.chavesApi)) {
+        res.setHeader('www-authenticate', 'Bearer')
+        throw new ErroServico(401, 'nao_autenticado', 'Chave de API ausente ou inválida.')
+      }
+      operador = req.headers['x-operador'] || ''
+      if (!OPERADOR.test(operador)) {
+        operador = '-'
+        throw new ErroServico(400, 'operador_obrigatorio', 'Informe X-Operador com o identificador do usuário no sistema de origem.')
+      }
+
+      const candidatas = ROTAS.filter(r => r.regex.test(url.pathname))
+      if (!candidatas.length) throw new ErroServico(404, 'rota_inexistente', 'Rota inexistente.')
+      const rota = candidatas.find(r => r.metodo === req.method)
+      if (!rota) { res.setHeader('allow', candidatas.map(r => r.metodo).join(', ')); throw new ErroServico(405, 'metodo_nao_permitido', 'Método não permitido.') }
+
+      const corpo = req.method === 'POST'
+        ? await lerCorpo(req, url.pathname === '/v1/autorizacoes' ? limiteAutorizacao : LIMITE_JSON)
+        : {}
+      if (corpo === null || typeof corpo !== 'object' || Array.isArray(corpo)) throw new ErroServico(400, 'json_invalido', 'O corpo deve ser um objeto JSON.')
+      const q = Object.fromEntries(url.searchParams)
+      const p = { ...rota.regex.exec(url.pathname).groups }
+
+      const r = await rota.fn(servico, { operador, corpo, q, p })
+      if (r && r.arquivo) {
+        const { tipo, nome, sha256, conteudo } = r.arquivo
+        const nomeSeguro = nome.replace(/[^\w.-]/g, '_').slice(0, 120)
+        res.writeHead(200, {
+          'content-type': tipo,
+          'content-length': conteudo.length,
+          'content-disposition': `attachment; filename="${nomeSeguro}"`,
+          'x-conteudo-sha256': sha256,
+        })
+        return res.end(conteudo)
+      }
+      if (r && r.status && r.corpo) return responderJson(res, r.status, r.corpo)
+      return responderJson(res, rota.status, r)
+    } catch (e) {
+      if (e instanceof ErroServico) return responderJson(res, e.status, { erro: { codigo: e.codigo, mensagem: e.message } })
+      // Não registra corpo nem mensagem de terceiros: podem conter dado pessoal.
+      log.error?.(`${new Date().toISOString()} erro interno req=${idRequisicao} ${e?.name}: ${e?.code || ''}\n${e?.stack?.split('\n').slice(1, 6).join('\n')}`)
+      if (!res.headersSent) responderJson(res, 500, { erro: { codigo: 'erro_interno', mensagem: `Erro interno. Referência: ${idRequisicao}` } })
+      else res.destroy()
+    }
+  })
+}
+
+module.exports = { criarServidor }
