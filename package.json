@@ -1,0 +1,14 @@
+{
+  "name": "credores",
+  "version": "1.0.0",
+  "private": true,
+  "description": "API interna de análise de credores com autorização do titular, documentos cifrados e auditoria",
+  "main": "src/index.js",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test --test-concurrency=1 \"test/*.test.js\"",
+    "chaves": "node scripts/gerar-chaves.js",
+    "custos": "node scripts/custos.js"
+  }
+}

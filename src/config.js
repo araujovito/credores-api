@@ -1,0 +1,75 @@
+'use strict'
+const path = require('node:path')
+const fs = require('node:fs')
+
+const FONTES = ['cadastro', 'criminal', 'financeiro', 'judicial']
+
+class ErroConfig extends Error {}
+
+function chave32(env, nome) {
+  const valor = env[nome]
+  if (!valor) throw new ErroConfig(`Defina ${nome} (gere com: npm run chaves)`)
+  const bytes = Buffer.from(valor, 'base64')
+  if (bytes.length !== 32) throw new ErroConfig(`${nome} precisa ter 32 bytes em base64`)
+  return bytes
+}
+
+function inteiro(env, nome, padrao, min, max) {
+  if (env[nome] === undefined || env[nome] === '') return padrao
+  const n = Number(env[nome])
+  if (!Number.isInteger(n) || n < min || n > max) throw new ErroConfig(`${nome} deve ser inteiro entre ${min} e ${max}`)
+  return n
+}
+
+// Fonte = 'desativada' | 'simulado' | nome de um módulo em src/fornecedores.
+// Em produção o padrão é 'desativada': fonte sem integração aprovada aparece
+// como "sem integração" no resultado, nunca com dado inventado.
+function fontesConfiguradas(env, modo) {
+  const fontes = {}
+  for (const fonte of FONTES) {
+    const valor = env[`FONTE_${fonte.toUpperCase()}`] || (modo === 'demonstracao' ? 'simulado' : 'desativada')
+    if (valor === 'simulado' && modo !== 'demonstracao') {
+      throw new ErroConfig(`FONTE_${fonte.toUpperCase()}=simulado só é aceito com MODO=demonstracao`)
+    }
+    if (!['desativada', 'simulado'].includes(valor)) {
+      if (!/^[a-z0-9-]+$/.test(valor) || !fs.existsSync(path.join(__dirname, 'fornecedores', `${valor}.js`))) {
+        throw new ErroConfig(`FONTE_${fonte.toUpperCase()}: módulo src/fornecedores/${valor}.js não encontrado`)
+      }
+    }
+    fontes[fonte] = valor
+  }
+  return fontes
+}
+
+// A chave de API não fica em texto no ambiente: guardamos o SHA-256 dela
+// (CHAVES_API_SHA256, separadas por vírgula, para permitir rotação sem parada).
+function chavesApi(env) {
+  const lista = (env.CHAVES_API_SHA256 || '').split(',').map(s => s.trim()).filter(Boolean)
+  if (!lista.length) throw new ErroConfig('Defina CHAVES_API_SHA256 (gere com: npm run chaves)')
+  for (const h of lista) if (!/^[0-9a-f]{64}$/.test(h)) throw new ErroConfig('CHAVES_API_SHA256 deve conter hashes SHA-256 em hexadecimal')
+  return lista.map(h => Buffer.from(h, 'hex'))
+}
+
+function carregarConfig(env = process.env) {
+  const modo = env.MODO || 'producao'
+  if (!['producao', 'demonstracao'].includes(modo)) throw new ErroConfig('MODO deve ser producao ou demonstracao')
+  return {
+    modo,
+    host: env.HOST || '127.0.0.1',
+    porta: inteiro(env, 'PORTA', 8080, 0, 65535),
+    banco: env.BANCO || path.join(__dirname, '..', 'dados', 'credores.db'),
+    chaveCifra: chave32(env, 'CHAVE_CIFRA'),
+    chaveHmac: chave32(env, 'CHAVE_HMAC'),
+    chavesApi: chavesApi(env),
+    tempoLimiteMs: inteiro(env, 'TEMPO_LIMITE_MS', 15000, 100, 120000),
+    retencaoAnaliseDias: inteiro(env, 'RETENCAO_ANALISE_DIAS', 30, 1, 3650),
+    retencaoAutorizacaoDias: inteiro(env, 'RETENCAO_AUTORIZACAO_DIAS', 1825, 0, 7300),
+    retencaoAuditoriaDias: inteiro(env, 'RETENCAO_AUDITORIA_DIAS', 1825, 30, 7300),
+    limiteDocumentoBytes: inteiro(env, 'LIMITE_DOCUMENTO_BYTES', 5 * 1024 * 1024, 1024, 20 * 1024 * 1024),
+    fontes: fontesConfiguradas(env, modo),
+    env,
+    agora: () => Date.now(),
+  }
+}
+
+module.exports = { carregarConfig, FONTES, ErroConfig }

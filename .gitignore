@@ -1,0 +1,7 @@
+.env
+dados/
+*.db
+*.db-wal
+*.db-shm
+precos.json
+node_modules/
