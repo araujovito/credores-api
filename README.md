@@ -73,7 +73,7 @@ test/                 node:test
 | Etapa | Situação |
 |---|---|
 | 1. Prova de conceito | Substituída por este serviço. Os cenários do protótipo viraram o simulador. |
-| 2. Aprovação e orçamento | Pontos para a revisão jurídica em [docs/JURIDICO.md](docs/JURIDICO.md). A comparação de custos com a Jusfy roda com `npm run custos precos.json` depois de preencher as cotações em [docs/precos.modelo.json](docs/precos.modelo.json). |
+| 2. Aprovação e orçamento | Preços públicos levantados em [docs/CUSTOS.md](docs/CUSTOS.md). Pontos para a revisão jurídica em [docs/JURIDICO.md](docs/JURIDICO.md). A comparação de custos com a Jusfy roda com `npm run custos precos.json` depois de preencher as cotações em [docs/precos.modelo.json](docs/precos.modelo.json). |
 | 3. Integrações | Servidor, segurança, idempotência, tempo limite e auditoria prontos e testados. **Serpro (cadastro) e Escavador (judicial) prontos**, escritos a partir da documentação oficial: falta só a credencial no `.env`. Serasa e certidão criminal não têm API pública e esperam contrato. Ver [docs/FORNECEDORES.md](docs/FORNECEDORES.md). |
 | 4. Piloto | Roteiro em [docs/PILOTO.md](docs/PILOTO.md). `GET /v1/metricas` mede chamadas, falhas, tempo e custo informado por fornecedor, além de análises conferidas e contestadas. |
 

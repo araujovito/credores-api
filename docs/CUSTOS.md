@@ -1,0 +1,33 @@
+# Custos: o que é público (levantado em 18/12/2026)
+
+Objetivo: saber se montar as consultas por conta própria sai mais barato que a Jusfy, que já é paga. Abaixo, só valores publicados, com a fonte. O que não é público está marcado como tal.
+
+## Jusfy ([jusfy.com.br/planos](https://jusfy.com.br/planos))
+
+| Plano | Mensalidade (a partir do 4º mês) | Créditos de "Consultas Legais" |
+|---|---|---|
+| Core | R$ 77 | 5 |
+| Ultimate | R$ 117 | 20 |
+| Black | R$ 227 | 60 |
+
+- Promoção de R$ 29,90 por mês nos 3 primeiros meses, só para novas assinaturas.
+- Créditos por consulta: Restrição de crédito 3, Processos 1, Situação cadastral 1. **Uma análise equivalente a esta API custa cerca de 5 créditos.** Antecedentes criminais não aparecem na tabela.
+- Créditos extras podem ser comprados na plataforma, mas **o preço não é público**. Créditos não acumulam de um mês para o outro.
+- O roteiro original fala em 240 e 400 créditos. Esses números não aparecem nos planos públicos, então provavelmente são do plano que vocês já contratam. Usar os números da fatura real.
+
+Na Jusfy, 30 análises custam cerca de 150 créditos e 50 análises, cerca de 250. O plano Black cobre 60, então o restante sai pelo preço dos créditos extras.
+
+## Fornecedores diretos
+
+| Fornecedor | Fonte | O que é público |
+|---|---|---|
+| Infosimples ([preços](https://infosimples.com/consultas/precos/)) | criminal (certidão PF) e, possivelmente, outras | Sem adesão. **R$ 100 de crédito grátis por 30 dias.** Pré-pago (PIX ou boleto). Consumo mínimo de R$ 100/mês, compartilhado entre todos os serviços, que não é cobrado além do consumo. Faixa inicial de cerca de R$ 0,22 por consulta (1 a 500), e algumas APIs têm adicional de R$ 0,04. O preço específico da certidão PF não é publicado. |
+| Serpro Consulta CPF | cadastro | Preço não público: a loja recusou acesso automático. |
+| Escavador API v2 | judicial | Preço só no painel, para quem tem conta. A API informa o custo real de cada chamada (`Creditos-Utilizados`), e esta API registra esse valor nas métricas. |
+| Serasa | financeiro | Preço só pelo comercial. |
+
+## O que dá para concluir agora
+
+- **O piso de custo próprio é de R$ 100/mês só na Infosimples**, por causa do consumo mínimo. Somando Serpro, Escavador e Serasa, que não têm preço público, o total pode passar da mensalidade da Jusfy em volumes de 30 a 50 análises. Sem as cotações, não dá para afirmar para que lado a conta pende.
+- **Dá para testar sem gastar.** Os R$ 100 grátis da Infosimples permitem ligar a certidão criminal e medir o custo real por consulta durante 30 dias. Para isso, alguém autorizado precisa criar a conta.
+- **Cotação gratuita.** Pedir preço a Serpro, Escavador e Serasa não custa nada. Com os números, `npm run custos precos.json` faz a comparação mês a mês (modelo em `docs/precos.modelo.json`).
