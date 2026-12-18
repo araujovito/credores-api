@@ -1,0 +1,122 @@
+'use strict'
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const http = require('node:http')
+const { montar, autorizacaoValida, idOp, CHAVE_API } = require('./ajuda')
+const { criarServidor } = require('../src/servidor')
+const { carregarFornecedores } = require('../src/fornecedores')
+const { pdfSimples } = require('../src/fornecedores/simulado')
+
+const ouvir = s => new Promise(ok => s.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${s.address().port}`)))
+const fechar = s => new Promise(ok => s.close(ok))
+
+// Fornecedor externo falso que responde no formato do adaptador http-padrao.
+function fornecedorFalso() {
+  const recebidas = []
+  const s = http.createServer((req, res) => {
+    let corpo = ''
+    req.on('data', c => { corpo += c })
+    req.on('end', () => {
+      recebidas.push({ chave: req.headers['idempotency-key'], auth: req.headers.authorization, corpo: JSON.parse(corpo) })
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({
+        dados: { resultado: 'nada_consta', abrangencia: 'Justiça Federal', emitidaEm: '2026-12-18', codigoValidacao: 'ABC123' },
+        documentos: [{ tipo: 'application/pdf', nome: 'certidao.pdf', base64: pdfSimples(['Certidao do fornecedor']).toString('base64') }],
+      }))
+    })
+  })
+  return { s, recebidas }
+}
+
+test('API: autenticação, operador, fluxo completo pela rede e download de documentos', async () => {
+  const falso = fornecedorFalso()
+  const urlFalso = await ouvir(falso.s)
+  const { config, servico } = montar({ env: { FONTE_CRIMINAL: 'http-padrao', FONTE_CRIMINAL_URL: urlFalso, FONTE_CRIMINAL_TOKEN: 'segredo-fornecedor' } })
+  const fornecedores = carregarFornecedores(config)
+  const servicoReal = require('../src/servico').criarServico({ db: require('../src/banco').abrirBanco(':memory:'), config, fornecedores })
+  const servidor = criarServidor({ servico: servicoReal, config, log: {} })
+  const base = await ouvir(servidor)
+  const chamar = (metodo, caminho, corpo, cab = {}) => fetch(base + caminho, {
+    method: metodo,
+    headers: { authorization: `Bearer ${CHAVE_API}`, 'x-operador': 'ana@sistema', ...(corpo ? { 'content-type': 'application/json' } : {}), ...cab },
+    body: corpo ? JSON.stringify(corpo) : undefined,
+  })
+  try {
+    assert.equal((await fetch(base + '/saude')).status, 200)
+    assert.equal((await chamar('GET', '/v1/fontes', null, { authorization: 'Bearer errada' })).status, 401)
+    assert.equal((await chamar('GET', '/v1/fontes', null, { 'x-operador': '' })).status, 400)
+    assert.equal((await chamar('GET', '/v1/inexistente')).status, 404)
+    assert.equal((await chamar('DELETE', '/v1/fontes')).status, 405)
+    assert.equal((await fetch(base + '/v1/autorizacoes', { method: 'POST', headers: { authorization: `Bearer ${CHAVE_API}`, 'x-operador': 'ana', 'content-type': 'text/plain' }, body: '{}' })).status, 415)
+
+    const fontes = await (await chamar('GET', '/v1/fontes')).json()
+    assert.equal(fontes.fontes.criminal, `http-padrao:${new URL(urlFalso).host}`)
+
+    const r1 = await chamar('POST', '/v1/autorizacoes', autorizacaoValida())
+    assert.equal(r1.status, 201)
+    assert.equal(r1.headers.get('cache-control'), 'no-store')
+    const aut = await r1.json()
+
+    const idOperacao = idOp()
+    const r2 = await chamar('POST', '/v1/analises', { autorizacaoId: aut.id, fontes: ['cadastro', 'criminal'], idOperacao })
+    assert.equal(r2.status, 201)
+    const analise = await r2.json()
+    assert.equal(analise.fontes.criminal.situacao, 'ok')
+    assert.equal(analise.fontes.criminal.dados.codigoValidacao, 'ABC123')
+    assert.equal(falso.recebidas[0].chave, `${idOperacao}:criminal`)
+    assert.equal(falso.recebidas[0].auth, 'Bearer segredo-fornecedor')
+    assert.equal(falso.recebidas[0].corpo.cpf, '52998224725')
+
+    const repetida = await chamar('POST', '/v1/analises', { autorizacaoId: aut.id, fontes: ['cadastro', 'criminal'], idOperacao })
+    assert.equal(repetida.status, 200)
+    assert.equal(falso.recebidas.length, 1)
+
+    const doc = analise.fontes.criminal.documentos[0]
+    const r3 = await chamar('GET', `/v1/analises/${analise.id}/documentos/${doc.id}`)
+    assert.equal(r3.status, 200)
+    assert.equal(r3.headers.get('content-type'), 'application/pdf')
+    assert.equal(r3.headers.get('x-conteudo-sha256'), doc.sha256)
+    assert.match(r3.headers.get('content-disposition'), /attachment; filename="certidao.pdf"/)
+    assert.equal(Buffer.from(await r3.arrayBuffer()).subarray(0, 5).toString(), '%PDF-')
+
+    const termo = await chamar('GET', `/v1/autorizacoes/${aut.id}/termo`)
+    assert.equal(termo.headers.get('x-conteudo-sha256'), aut.termo.sha256)
+    assert.match(termo.headers.get("content-disposition"), /termo-.*\.pdf"/)
+
+    const lista = await (await chamar('GET', `/v1/analises?autorizacaoId=${aut.id}`)).json()
+    assert.equal(lista.analises.length, 1)
+    assert.equal(lista.analises[0].fontes, undefined)
+
+    const rev = await chamar('POST', `/v1/analises/${analise.id}/revisao`, { decisao: 'conferida', nota: 'ok' })
+    assert.equal(rev.status, 403)
+    const rev2 = await chamar('POST', `/v1/analises/${analise.id}/revisao`, { decisao: 'conferida', nota: 'Conferido com a certidão' }, { 'x-operador': 'bruno@sistema' })
+    assert.equal((await rev2.json()).revisao.situacao, 'conferida')
+
+    assert.equal((await chamar('POST', '/v1/titulares/acesso', { cpf: 'abc' })).status, 400)
+    const elim = await (await chamar('POST', '/v1/titulares/eliminacao', { cpf: '529.982.247-25' })).json()
+    assert.equal(elim.analises, 1)
+    assert.equal((await chamar('GET', `/v1/analises/${analise.id}/documentos/${doc.id}`)).status, 404)
+
+    const audit = await (await chamar('GET', '/v1/auditoria')).json()
+    const acoes = audit.eventos.map(e => e.acao)
+    for (const a of ['autorizacao.registrada', 'analise.executada', 'documento.baixado', 'autorizacao.termo_baixado', 'analise.revisada', 'titular.eliminado']) assert.ok(acoes.includes(a), a)
+    assert.ok(!JSON.stringify(audit).includes('52998224725'))
+    assert.ok(audit.eventos.some(e => e.operador === 'bruno@sistema'))
+
+    const metricas = await (await chamar('GET', '/v1/metricas')).json()
+    assert.ok(metricas.chamadasFornecedor.some(c => c.fonte === 'criminal' && c.situacao === 'ok' && c.quantidade === 1))
+
+    const grande = await chamar('POST', '/v1/analises', { lixo: 'x'.repeat(70 * 1024) })
+    assert.equal(grande.status, 413)
+    void servico
+  } finally {
+    await fechar(servidor); await fechar(falso.s)
+  }
+})
+
+test('adaptador http-padrao exige HTTPS fora de localhost e token', () => {
+  const { criar } = require('../src/fornecedores/http-padrao')
+  assert.throws(() => criar({ fonte: 'judicial', env: { FONTE_JUDICIAL_URL: 'http://exemplo.com/x', FONTE_JUDICIAL_TOKEN: 't' } }), /HTTPS/)
+  assert.throws(() => criar({ fonte: 'judicial', env: { FONTE_JUDICIAL_URL: 'https://exemplo.com/x' } }), /TOKEN/)
+  assert.ok(criar({ fonte: 'judicial', env: { FONTE_JUDICIAL_URL: 'https://exemplo.com/x', FONTE_JUDICIAL_TOKEN: 't' } }))
+})

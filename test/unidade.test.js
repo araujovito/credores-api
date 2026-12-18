@@ -1,0 +1,94 @@
+'use strict'
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
+const { normalizarCpf, mascararCpf, normalizarNome } = require('../src/cpf')
+const { cifrarJson, decifrarJson, chaveApiValida, sha256 } = require('../src/cripto')
+const { consolidar } = require('../src/consolidar')
+const { carregarConfig } = require('../src/config')
+const { calcular } = require('../scripts/custos')
+const { validarResposta } = require('../src/fornecedores/contrato')
+
+test('CPF: valida dígitos, rejeita repetidos e máscara esconde início e fim', () => {
+  assert.equal(normalizarCpf('529.982.247-25'), '52998224725')
+  assert.equal(normalizarCpf('529.982.247-26'), null)
+  assert.equal(normalizarCpf('111.111.111-11'), null)
+  assert.equal(normalizarCpf('123'), null)
+  assert.equal(mascararCpf('52998224725'), '***.982.247-**')
+  assert.equal(normalizarNome('  Márina  exemplo '), 'MARINA EXEMPLO')
+})
+
+test('cifra: abre com o mesmo contexto e falha se o contexto ou o conteúdo mudar', () => {
+  const chave = crypto.randomBytes(32)
+  const blob = cifrarJson(chave, { a: 1 }, 'analise:1')
+  assert.deepEqual(decifrarJson(chave, blob, 'analise:1'), { a: 1 })
+  assert.throws(() => decifrarJson(chave, blob, 'analise:2'))
+  const adulterado = Buffer.from(blob); adulterado[adulterado.length - 1] ^= 1
+  assert.throws(() => decifrarJson(chave, adulterado, 'analise:1'))
+})
+
+test('chave de API: aceita só a chave cujo hash está configurado', () => {
+  const hashes = [sha256('certa')]
+  assert.equal(chaveApiValida('certa', hashes), true)
+  assert.equal(chaveApiValida('errada', hashes), false)
+  assert.equal(chaveApiValida('', hashes), false)
+})
+
+test('config: simulado é recusado em produção e chaves são obrigatórias', () => {
+  const base = { CHAVE_CIFRA: crypto.randomBytes(32).toString('base64'), CHAVE_HMAC: crypto.randomBytes(32).toString('base64'), CHAVES_API_SHA256: 'a'.repeat(64) }
+  assert.throws(() => carregarConfig({ ...base, FONTE_CADASTRO: 'simulado' }), /só é aceito com MODO=demonstracao/)
+  assert.throws(() => carregarConfig({ ...base, CHAVE_CIFRA: '' }), /CHAVE_CIFRA/)
+  assert.throws(() => carregarConfig({ ...base, FONTE_JUDICIAL: '../x' }), /não encontrado/)
+  assert.deepEqual(Object.values(carregarConfig(base).fontes), ['desativada', 'desativada', 'desativada', 'desativada'])
+})
+
+test('contrato: resposta fora do formato vira falha da fonte', () => {
+  assert.throws(() => validarResposta('financeiro', { dados: { registros: [{ credor: 'X', data: '2026-01-01', valorCentavos: 1.5 }] } }, 1000), /resposta_invalida/)
+  assert.throws(() => validarResposta('cadastro', { dados: { nome: 'A', nascimento: '14/05/1987', situacao: 'Regular' } }, 1000), /resposta_invalida/)
+  assert.throws(() => validarResposta('criminal', { dados: { resultado: 'nada_consta', abrangencia: 'PF', emitidaEm: '2026-01-01' }, documentos: [{ tipo: 'application/x-msdownload', nome: 'a.exe', conteudo: Buffer.from('x') }] }, 1000), /documento_invalido/)
+})
+
+test('consolidar: soma só registros únicos com valor conhecido e sinaliza revisão', () => {
+  const ok = dados => ({ situacao: 'ok', dados })
+  const { resumo, alertas } = consolidar({
+    cadastro: ok({ nome: 'Marina Exemplo', nascimento: '1987-05-14', situacao: 'Suspensa' }),
+    financeiro: ok({ registros: [
+      { id: 'A', credor: 'Banco', data: '2026-01-01', valorCentavos: 100 },
+      { id: 'A', credor: 'Banco', data: '2026-01-01', valorCentavos: 100 },
+      { id: 'B', credor: 'Loja', data: '2026-01-02', valorCentavos: null },
+      { credor: 'Outra', data: '2026-01-03', valorCentavos: 50 },
+    ] }),
+    judicial: ok({ completo: false, processos: [
+      { numeroCnj: '1', polo: 'Autor', parteNome: 'MARINA EXEMPLO' },
+      { numeroCnj: '1', polo: 'Autor', parteNome: 'MARINA EXEMPLO' },
+      { numeroCnj: '2', polo: 'Polo passivo', parteNome: 'Marina Exemplo Souza' },
+      { numeroCnj: '3', polo: 'Terceiro interessado' },
+    ] }),
+    criminal: { situacao: 'falha', erro: 'tempo_esgotado' },
+  }, 'Marina Exemplo')
+  assert.deepEqual(resumo.financeiro, { totalCentavos: 150, registrosUnicos: 3, duplicadosRemovidos: 1, semValor: 1, totalParcial: true })
+  assert.equal(resumo.judicial.autor.length, 1)
+  assert.equal(resumo.judicial.reu.length, 1)
+  assert.equal(resumo.judicial.reu[0].revisarIdentidade, true)
+  assert.equal(resumo.judicial.outros.length, 1)
+  const codigos = alertas.map(a => a.codigo)
+  for (const c of ['consulta_falhou', 'situacao_cpf', 'duplicados', 'total_parcial', 'sem_identificador', 'cobertura_parcial', 'possivel_homonimo', 'processo_nao_e_condenacao']) {
+    assert.ok(codigos.includes(c), `faltou alerta ${c}`)
+  }
+  assert.ok(!codigos.includes('nome_divergente'))
+})
+
+test('custos: recusa preços vazios e calcula franquia, mínimo e excedente', () => {
+  const modelo = require('../docs/precos.modelo.json')
+  assert.throws(() => calcular(modelo), /Preencha/)
+  const precos = {
+    volumesMensais: [30, 50],
+    fornecedores: { cadastro: { precoPorChamada: 1, franquiaChamadas: 10, minimoMensal: 25 } },
+    jusfy: { basico: { mensalidade: 100, creditos: 240, creditosPorAnalise: 6, precoCreditoExcedente: 2 } },
+  }
+  const [trinta, cinquenta] = calcular(precos)
+  assert.equal(trinta.total, 25)            // 20 cobradas < mínimo 25
+  assert.equal(cinquenta.total, 40)         // 40 cobradas
+  assert.equal(trinta.jusfy.basico.custo, 100)
+  assert.equal(cinquenta.jusfy.basico.custo, 100 + 60 * 2)
+})
