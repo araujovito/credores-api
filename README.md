@@ -1,19 +1,85 @@
-# Roteiro de análise de credores
+# Credores — API de análise com autorização do titular
 
-Abra index.html no navegador. Selecione um cenário, execute a análise e use a impressão para salvar em PDF. Somente exemplos locais. Teste com node --test teste.js.
+Serviço interno que reúne quatro consultas sobre um possível credor (cadastro/CPF, certidão criminal, negativações e processos judiciais), obtém os documentos originais emitidos pelas fontes e entrega tudo por API ao sistema que já existe. Não tem tela nem login próprio: quem chama é o sistema de origem, com chave de API.
 
-## 1. Prova de conceito implementada
-Quatro consultas independentes, total em centavos, separação de autor e réu e relatório imprimível. A falha de uma consulta mantém os demais resultados. Os exemplos não medem cobertura real.
+**Nenhuma consulta é feita sem autorização registrada do titular**, com o termo assinado, a validade e o escopo de fontes que ele cobre.
 
-## 2. Aprovação e orçamento
-Antes do piloto com dados pessoais, registrar com o jurídico finalidade, necessidade, base legal e retenção por consulta, especialmente a criminal. Definir acesso, correção de dados e revisão humana. Pedir preço por chamada, franquia, mínimo, paginação e cobrança de tentativas sem resultado. Comparar faturas para 30 e 50 análises com 240 e 400 créditos da Jusfy, incluindo mensalidade e excedentes.
+## Rodar
 
-## 3. Integrações em ambiente de testes
-Criar servidor interno autenticado com segredos fora do navegador, controle de acesso por função e auditoria sem CPF em texto aberto. Substituir cada fornecedor simulado de consultas.js por uma chamada ao servidor. Usar identificador de operação para evitar cobrança duplicada e limitar o tempo de espera.
-1. Verificar se o relatório financeiro já inclui nome, nascimento e situação atual da Receita. Caso contrário, cotar Serpro.
-2. Validar na Serasa empresa credora, valor, data e identificador de cada registro. Somar apenas registros únicos com valor conhecido.
-3. Avaliar Escavador por CPF, percorrer páginas, conferir identidade, número CNJ e polo. Marcar cobertura parcial e homônimos para revisão.
-4. Validar fornecedor autorizado e abrangência da certidão criminal. Manter indisponível se não houver integração aprovada. Processo não comprova condenação.
+Requer Node.js 22.13 ou mais novo. **Não há dependências externas**: nada de `npm install`.
 
-## 4. Piloto
-Conferir resultados com a Jusfy em amostra autorizada. Medir custo por relatório completo, divergências, fontes e datas. Testar indisponibilidade, duplicação, exclusão e permissões. Só liberar após revisão jurídica e técnica. Não tomar decisões automáticas sobre pessoas.
+```bash
+cp .env.exemplo .env
+npm run chaves            # cole as três primeiras linhas no .env; entregue CHAVE_API ao sistema de origem
+npm test                  # 19 testes, incluindo fluxo HTTP completo
+npm start
+```
+
+Para ver funcionando sem fornecedor real, ponha `MODO=demonstracao` no `.env`: as quatro fontes passam a usar o simulador, que devolve dados fictícios e uma certidão em PDF. Os resultados saem com `"demonstracao": true`.
+
+Em `MODO=producao` o simulador é recusado na partida. Fonte sem fornecedor ligado aparece como `sem_integracao`, nunca com dado inventado.
+
+## Fluxo
+
+```
+sistema de origem                       credores                         fornecedores
+      │  POST /v1/autorizacoes (termo)     │                                   │
+      │──────────────────────────────────▶ │ cifra e guarda o termo            │
+      │  POST /v1/analises (idOperacao)    │                                   │
+      │──────────────────────────────────▶ │ confere validade e escopo         │
+      │                                    │── 4 consultas em paralelo ──────▶ │
+      │                                    │   (tempo limite, Idempotency-Key) │
+      │                                    │◀── dados + documentos ────────────│
+      │ ◀── resultado, resumo e alertas ───│ valida, cifra, consolida          │
+      │  GET …/documentos/{id}             │                                   │
+      │──────────────────────────────────▶ │ devolve o PDF original + SHA-256  │
+      │  POST …/revisao (outra pessoa)     │                                   │
+      │──────────────────────────────────▶ │ conferida / contestada            │
+```
+
+Referência completa das rotas: [docs/API.md](docs/API.md).
+
+## Decisões de projeto
+
+- **Autorização como trava técnica.** Validade, revogação e escopo por fonte são conferidos a cada análise, não apenas registrados.
+- **Dados cifrados no banco.** CPF, nomes, resultados, documentos e notas usam AES-256-GCM. Cada registro é amarrado ao seu id, então texto cifrado movido de linha não abre. Busca e auditoria usam HMAC do CPF. Um teste lê o arquivo do banco e confirma que o CPF não aparece em claro.
+- **Sem cobrança duplicada.** O `idOperacao` torna a chamada repetível: repetir devolve a mesma análise sem chamar o fornecedor, e a chave é repassada a ele como `Idempotency-Key`.
+- **Falha isolada e tempo limite.** Cada fonte tem tempo limite próprio. Uma fonte que cai vira `falha` com código, e as demais seguem.
+- **Erros sem dado pessoal.** Mensagens de fornecedor podem conter CPF, então só o código do erro é guardado e registrado em log.
+- **Contrato de fornecedor validado.** Resposta fora do formato vira falha, não dado.
+- **Revisão humana obrigatória e separada.** Quem executou não revisa. O sistema aponta o que conferir e não conclui nada sobre a pessoa.
+- **Sem dependências.** `node:http`, `node:sqlite` e `node:crypto` bastam. Nenhum pacote de terceiros tem acesso aos dados.
+
+## Estrutura
+
+```
+src/
+  index.js            partida, expurgo horário, encerramento
+  config.js           variáveis de ambiente (falha na partida se algo estiver errado)
+  servidor.js         HTTP: autenticação, rotas, limites, downloads
+  servico.js          regras: autorização, análise, documentos, revisão, titular, expurgo, métricas
+  consolidar.js       totais, polos, homônimos e alertas de revisão
+  banco.js            esquema SQLite
+  cripto.js           cifra, HMAC, chave de API
+  cpf.js              validação e máscara
+  fornecedores/       contrato, base HTTP, adaptador genérico e simulador
+scripts/              gerar chaves, calcular custos
+docs/                 API, fornecedores, pontos jurídicos, modelo de preços
+test/                 node:test
+```
+
+## Situação do roteiro
+
+| Etapa | Situação |
+|---|---|
+| 1. Prova de conceito | Substituída por este serviço. Os cenários do protótipo viraram o simulador. |
+| 2. Aprovação e orçamento | Pontos para a revisão jurídica em [docs/JURIDICO.md](docs/JURIDICO.md). A comparação de custos com a Jusfy roda com `npm run custos precos.json` depois de preencher as cotações em [docs/precos.modelo.json](docs/precos.modelo.json). |
+| 3. Integrações | Servidor, segurança, idempotência, tempo limite, auditoria e contrato de fornecedor prontos e testados. **Falta escrever um módulo por fornecedor real**, o que depende de contrato e credencial. Guia em [docs/FORNECEDORES.md](docs/FORNECEDORES.md). |
+| 4. Piloto | `GET /v1/metricas` mede chamadas, falhas e tempo por fornecedor, além de análises conferidas e contestadas. Comparar com a Jusfy numa amostra autorizada. |
+
+## Operação
+
+- O serviço escuta em `127.0.0.1` por padrão. Para outra máquina da rede chamar, ponha atrás de um proxy com HTTPS (o tráfego leva CPF) e ajuste `HOST`.
+- Guarde cópia de `CHAVE_CIFRA` e `CHAVE_HMAC` fora do servidor: sem a primeira os dados ficam ilegíveis, e sem a segunda não dá para achar registros por CPF.
+- O backup do banco (`dados/credores.db`) só tem valor junto com as chaves e continua sujeito aos prazos de retenção.
+- Para trocar a chave de API sem parar o serviço, ponha os dois hashes em `CHAVES_API_SHA256`, separados por vírgula, e depois remova o antigo.

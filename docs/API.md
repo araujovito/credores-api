@@ -1,0 +1,122 @@
+# API — referência para integração
+
+Base: `http://<host>:<porta>`. Todas as rotas `/v1` exigem:
+
+| Cabeçalho | Conteúdo |
+|---|---|
+| `Authorization` | `Bearer <CHAVE_API>` (gerada por `npm run chaves`) |
+| `X-Operador` | identificador do usuário humano no sistema de origem (até 100 caracteres: letras, números, `. @ : + - _`) |
+| `Content-Type` | `application/json` em toda requisição `POST` |
+
+O serviço não tem login próprio. Quem decide **quais usuários** podem eliminar dados, revisar ou ver auditoria é o sistema que chama a API. O `X-Operador` vai para a auditoria e impede quem executou uma análise de revisá-la.
+
+CPF trafega **só no corpo**, nunca na URL (URLs costumam ir para logs). Toda resposta sai com `Cache-Control: no-store`.
+
+Erros: `{"erro": {"codigo": "...", "mensagem": "..."}}`.
+
+| Status | Quando |
+|---|---|
+| 400 | dados inválidos (`cpf_invalido`, `termo_invalido`, `dados_invalidos`, `operador_obrigatorio`, `json_invalido`) |
+| 401 | chave de API ausente ou errada |
+| 403 | `autorizacao_vencida`, `autorizacao_revogada`, `autorizacao_futura`, `fora_do_escopo`, `revisor_igual_executor` |
+| 404 | registro inexistente ou já eliminado |
+| 409 | `em_andamento`, `operacao_conflitante`, `ja_revogada`, `nao_concluida` |
+| 413 / 415 | corpo grande demais / não é JSON |
+
+---
+
+## 1. Registrar autorização do titular — `POST /v1/autorizacoes`
+
+Nenhuma consulta é feita sem uma autorização válida cujo escopo cubra as fontes pedidas.
+
+```json
+{
+  "cpf": "529.982.247-25",
+  "nome": "Marina Exemplo",
+  "nascimento": "1987-05-14",
+  "nomeMae": "Opcional, se a certidão exigir",
+  "finalidade": "Texto da finalidade, igual ao do termo",
+  "escopos": ["cadastro", "criminal", "financeiro", "judicial"],
+  "concedidaEm": "2026-12-18",
+  "validaAte": "2027-03-18",
+  "termo": { "tipo": "application/pdf", "base64": "<termo assinado>" }
+}
+```
+
+- `termo.tipo`: `application/pdf`, `image/png` ou `image/jpeg`. O conteúdo é conferido (um arquivo que não é PDF não passa como PDF).
+- Limite do termo: `LIMITE_DOCUMENTO_BYTES` (padrão 5 MB).
+- Resposta `201`: a autorização com `id`, `situacao` (`valida`, `vencida`, `revogada`, `futura`), CPF mascarado e `termo.sha256`.
+
+`GET /v1/autorizacoes/{id}`: consulta. `GET /v1/autorizacoes/{id}/termo`: baixa o termo original (cabeçalho `X-Conteudo-Sha256`).
+
+`POST /v1/autorizacoes/{id}/revogacao` com `{"eliminarAnalises": true|false}`. O campo é obrigatório de propósito: o que fazer com os resultados já obtidos é decisão do controlador (ver `JURIDICO.md`).
+
+## 2. Executar análise — `POST /v1/analises`
+
+```json
+{ "autorizacaoId": "…", "fontes": ["cadastro", "financeiro"], "idOperacao": "pedido-8f2c1a" }
+```
+
+- **`idOperacao` é obrigatório.** Gere um por clique/pedido no sistema de origem e **reenvie o mesmo valor** se a chamada cair. Com o mesmo valor:
+  - análise concluída → devolve a mesma (`200`, `"reaproveitada": true`), **sem chamar fornecedor de novo**;
+  - ainda executando → `409 em_andamento`;
+  - interrompida por queda do serviço → executa de novo repassando ao fornecedor a mesma chave de idempotência (`<idOperacao>:<fonte>`).
+- As fontes rodam em paralelo, cada uma com `TEMPO_LIMITE_MS`. A falha de uma não derruba as outras.
+- Em `MODO=demonstracao` aceita `"cenario"`: `normal`, `vazio`, `falha`, `lento`, `duplicado`, `homonimo`.
+
+Resposta `201`:
+
+```json
+{
+  "id": "…", "idOperacao": "pedido-8f2c1a", "autorizacaoId": "…",
+  "titular": { "cpfMascarado": "***.982.247-**", "nome": "Marina Exemplo" },
+  "situacao": "concluida", "expiraEm": "2027-01-17T…",
+  "demonstracao": false,
+  "fontes": {
+    "cadastro":   { "situacao": "ok", "fornecedor": "…", "duracaoMs": 210, "consultadaEm": "…", "dados": { "nome": "…", "nascimento": "…", "situacao": "Regular" }, "documentos": [] },
+    "criminal":   { "situacao": "ok", "dados": { "resultado": "nada_consta", "abrangencia": "…", "emitidaEm": "…", "codigoValidacao": "…" },
+                    "documentos": [{ "id": "…", "nome": "certidao.pdf", "tipo": "application/pdf", "sha256": "…", "tamanho": 18231 }] },
+    "financeiro": { "situacao": "falha", "erro": "tempo_esgotado" },
+    "judicial":   { "situacao": "sem_integracao" }
+  },
+  "resumo": {
+    "financeiro": { "totalCentavos": 173149, "registrosUnicos": 3, "duplicadosRemovidos": 1, "semValor": 1, "totalParcial": true },
+    "judicial": { "completo": true, "quantidade": 2, "autor": [], "reu": [], "outros": [] }
+  },
+  "alertas": [{ "fonte": "financeiro", "codigo": "total_parcial", "mensagem": "…" }],
+  "revisao": { "situacao": "pendente", "por": null, "em": null, "nota": null }
+}
+```
+
+`situacao` por fonte: `ok`, `falha` (com `erro`: `tempo_esgotado`, `indisponivel`, `sem_resultado`, `credencial_recusada`, `limite_fornecedor`, `resposta_invalida`, `documento_invalido`, `falha_rede`, `http_<n>`, `erro_fornecedor`) ou `sem_integracao` (fonte sem fornecedor aprovado: nada foi consultado).
+
+Valores sempre em **centavos** (inteiros). Datas `AAAA-MM-DD`; instantes em ISO 8601 UTC.
+
+Códigos de alerta: `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`.
+
+## 3. Obter documentos
+
+`GET /v1/analises/{id}/documentos/{documentoId}` devolve o arquivo original emitido pela fonte (certidão, comprovante), com `Content-Type` do documento, `Content-Disposition: attachment` e `X-Conteudo-Sha256` para conferência de integridade.
+
+`GET /v1/analises/{id}`: análise completa. `GET /v1/analises?autorizacaoId=…&revisao=pendente&limite=50`: lista sem os dados das fontes.
+
+## 4. Revisão humana — `POST /v1/analises/{id}/revisao`
+
+```json
+{ "decisao": "conferida", "nota": "Conferido com a certidão e o cadastro." }
+```
+
+`decisao`: `conferida` ou `contestada`. A nota é obrigatória e fica cifrada. O `X-Operador` precisa ser diferente de quem executou.
+
+## 5. Direitos do titular
+
+- `POST /v1/titulares/acesso` com `{"cpf": "…"}`: tudo o que existe sobre o CPF (autorizações e análises completas).
+- `POST /v1/titulares/eliminacao` com `{"cpf": "…"}`: apaga autorizações, análises e documentos do CPF. Fica na auditoria só o HMAC do CPF e a contagem.
+
+## 6. Operação
+
+- `GET /saude` (sem autenticação): `{"ok": true}`.
+- `GET /v1/fontes`: fornecedor ativo em cada fonte.
+- `GET /v1/metricas?desde=AAAA-MM-DD`: chamadas por fornecedor (quantidade, falhas por código, tempo médio e máximo) e análises por situação de revisão. Base para medir custo e divergências no piloto.
+- `GET /v1/auditoria?desde=AAAA-MM-DD&limite=200`: eventos (quem, quando, o quê), sem CPF.
+- `POST /v1/manutencao/expurgo`: força a remoção do que passou do prazo (também roda a cada hora).
