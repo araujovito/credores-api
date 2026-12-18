@@ -1,0 +1,77 @@
+'use strict'
+const { normalizarNome } = require('./cpf')
+
+const POLOS = { AUTOR: 'autor', ATIVO: 'autor', REQUERENTE: 'autor', EXEQUENTE: 'autor', REU: 'reu', PASSIVO: 'reu', REQUERIDO: 'reu', EXECUTADO: 'reu' }
+const poloDe = p => normalizarNome(p).split(' ').map(palavra => POLOS[palavra]).find(Boolean) || 'outros'
+
+// Gera o resumo e os alertas de revisão humana a partir das fontes já
+// validadas. Nada aqui decide sobre a pessoa: só organiza e aponta o que
+// precisa ser conferido.
+function consolidar(fontes, nomeAutorizado) {
+  const alertas = []
+  const alerta = (fonte, codigo, mensagem) => alertas.push({ fonte, codigo, mensagem })
+  const resumo = {}
+
+  for (const [fonte, r] of Object.entries(fontes)) {
+    if (r.situacao === 'falha') alerta(fonte, 'consulta_falhou', `Consulta não concluída (${r.erro}). Resultado pendente de verificação.`)
+    if (r.situacao === 'sem_integracao') alerta(fonte, 'sem_integracao', 'Fonte sem integração aprovada. Nenhum dado foi consultado.')
+  }
+
+  const cadastro = fontes.cadastro?.situacao === 'ok' ? fontes.cadastro.dados : null
+  if (cadastro) {
+    if (normalizarNome(cadastro.nome) !== normalizarNome(nomeAutorizado)) {
+      alerta('cadastro', 'nome_divergente', 'O nome retornado difere do nome no termo de autorização. Conferir identidade.')
+    }
+    if (normalizarNome(cadastro.situacao) !== 'REGULAR') alerta('cadastro', 'situacao_cpf', `Situação do CPF: ${cadastro.situacao}.`)
+  }
+  const nomeReferencia = normalizarNome(cadastro?.nome || nomeAutorizado)
+
+  if (fontes.financeiro?.situacao === 'ok') {
+    const vistos = new Map()
+    let duplicados = 0, semIdentificador = 0
+    for (const r of fontes.financeiro.dados.registros) {
+      if (!r.id) semIdentificador++
+      const chave = r.id || `${normalizarNome(r.credor)}|${r.data}|${r.valorCentavos}`
+      if (vistos.has(chave)) { duplicados++; continue }
+      vistos.set(chave, r)
+    }
+    const unicos = [...vistos.values()]
+    const comValor = unicos.filter(r => r.valorCentavos !== null)
+    resumo.financeiro = {
+      totalCentavos: comValor.reduce((s, r) => s + r.valorCentavos, 0),
+      registrosUnicos: unicos.length,
+      duplicadosRemovidos: duplicados,
+      semValor: unicos.length - comValor.length,
+      totalParcial: comValor.length < unicos.length,
+    }
+    if (duplicados) alerta('financeiro', 'duplicados', `${duplicados} registro(s) repetido(s) não entraram no total.`)
+    if (resumo.financeiro.totalParcial) alerta('financeiro', 'total_parcial', `${resumo.financeiro.semValor} registro(s) sem valor informado: o total é parcial.`)
+    if (semIdentificador) alerta('financeiro', 'sem_identificador', `${semIdentificador} registro(s) sem identificador: duplicidade checada por credor, data e valor.`)
+  }
+
+  if (fontes.judicial?.situacao === 'ok') {
+    const vistos = new Set()
+    const grupos = { autor: [], reu: [], outros: [] }
+    let possiveisHomonimos = 0
+    for (const p of fontes.judicial.dados.processos) {
+      const chave = `${p.numeroCnj}|${normalizarNome(p.polo)}`
+      if (vistos.has(chave)) continue
+      vistos.add(chave)
+      const revisarIdentidade = Boolean(p.parteNome) && normalizarNome(p.parteNome) !== nomeReferencia
+      if (revisarIdentidade) possiveisHomonimos++
+      grupos[poloDe(p.polo)].push({ ...p, revisarIdentidade })
+    }
+    resumo.judicial = { completo: fontes.judicial.dados.completo, quantidade: vistos.size, ...grupos }
+    if (!fontes.judicial.dados.completo) alerta('judicial', 'cobertura_parcial', 'Nem todas as páginas de resultados foram obtidas: a lista pode estar incompleta.')
+    if (possiveisHomonimos) alerta('judicial', 'possivel_homonimo', `${possiveisHomonimos} processo(s) com nome de parte diferente: possível homônimo, conferir.`)
+    if (vistos.size) alerta('judicial', 'processo_nao_e_condenacao', 'Participação em processo não comprova condenação nem dívida.')
+  }
+
+  if (fontes.criminal?.situacao === 'ok' && fontes.criminal.dados.resultado === 'consta') {
+    alerta('criminal', 'certidao_positiva', 'Certidão com registro: ler o documento integral antes de qualquer conclusão.')
+  }
+
+  return { resumo, alertas }
+}
+
+module.exports = { consolidar }
