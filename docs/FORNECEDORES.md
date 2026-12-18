@@ -45,9 +45,38 @@ O serviço cuida do resto: tempo limite (`signal`), validação da resposta, cif
 
 `src/fornecedores/http-padrao.js` é um adaptador pronto para um serviço que já responda no formato do contrato.
 
+## Situação por fonte
+
+| Fonte | Módulo | Situação |
+|---|---|---|
+| cadastro | `serpro` | **Pronto.** Escrito a partir da documentação oficial da Consulta CPF v3 e testado contra servidor que reproduz as respostas, os códigos de erro e os CPFs de teste dela. O endpoint real foi chamado e respondeu, mas pediu credencial. Falta a credencial. |
+| judicial | `escavador` | **Pronto.** Escrito a partir da documentação oficial da API v2 (`/api/v2/envolvido/processos`), com paginação por cursor e custo pelo cabeçalho `Creditos-Utilizados`. Falta o token. |
+| financeiro | — | Sem módulo: a API da Serasa não tem documentação pública. Escrever depois do contrato, seguindo o modelo acima. |
+| criminal | — | Sem módulo: não há API pública de certidão criminal. Fica `desativada` até haver fornecedor autorizado. |
+
+### Serpro (cadastro)
+
+- **Credenciais:** `SERPRO_CONSUMER_KEY` e `SERPRO_CONSUMER_SECRET`, obtidas na área do cliente após contratar. O adaptador pede o token OAuth, guarda por até 1 hora, compartilha a renovação entre consultas simultâneas e renova sozinho se receber 401.
+- **Trial:** `SERPRO_CAMINHO=/consulta-cpf-df-trial/v3` e `SERPRO_TOKEN` com o token da página de demonstração da loja do Serpro. O token que aparece no exemplo da documentação não é aceito: em 18/12/2026 o Trial respondeu 401 com ele. No Trial só funcionam os CPFs fictícios da documentação.
+- **Exige data de nascimento:** registre `nascimento` na autorização. Sem ela, o adaptador recusa antes de chamar (`nascimento_obrigatorio`) e não gasta consulta.
+- **Erros próprios:**
+  - `cpf_inexistente`
+  - `nascimento_divergente`, que também serve como conferência de identidade
+  - `titular_menor_de_idade` (422/451)
+  - `dados_recusados_pela_fonte` (400)
+- **Cobrança, segundo a documentação:** 200, 206 e 404 são cobrados; 400, 401, 403 e 5xx não. Resposta 206 sai com `parcial: true` e gera o alerta `cadastro_parcial`.
+
+### Escavador (judicial)
+
+- **Busca:** `GET /api/v2/envolvido/processos?cpf_cnpj=<cpf>&limit=100`, seguindo `links.next` até `ESCAVADOR_MAX_PAGINAS` (padrão 10, ou seja, até 1.000 processos). Se parar antes do fim, sai `completo: false` e o alerta de cobertura parcial.
+- **Polo:** vem do envolvido cujo CPF é o do titular (ATIVO vira Autor, PASSIVO vira Réu). Se o titular só foi achado pelo nome, o processo sai com `identificadoPor: "nome"` e vai para revisão como possível homônimo.
+- **Segurança:** o token só é enviado ao servidor configurado. Um `links.next` apontando para outro domínio interrompe a consulta.
+- **Erros:** 402 (`sem_saldo`) e 401 (`credencial_recusada`) viram erros próprios. 404 (envolvido não encontrado) vira lista vazia e completa.
+- **Custo:** o valor do cabeçalho `Creditos-Utilizados` de cada página é somado e aparece em `GET /v1/metricas` como `custo_informado_centavos`.
+
 ## O que conferir em cada fonte (itens do roteiro)
 
-Nenhum fornecedor real foi ligado: isso depende de contrato, credencial e documentação de cada um. Para cada um, antes de escrever o módulo:
+Antes de ligar cada fornecedor:
 
 1. **Cadastro (Serpro ou o relatório financeiro).** Verificar se o relatório financeiro já traz nome, nascimento e situação na Receita. Se trouxer, a fonte `cadastro` pode usar o mesmo fornecedor e o custo de uma chamada a menos. Se não, cotar o Serpro (Consulta CPF).
 2. **Financeiro (Serasa).** Confirmar que cada registro vem com empresa credora, valor, data e **identificador único**. Sem identificador, a duplicidade é checada por credor, data e valor, e sai o alerta `sem_identificador`. Valor ausente vai como `valorCentavos: null`: entra na lista e fica fora do total, que sai marcado como parcial.

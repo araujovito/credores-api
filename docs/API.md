@@ -88,11 +88,13 @@ Resposta `201`:
 }
 ```
 
-`situacao` por fonte: `ok`, `falha` (com `erro`: `tempo_esgotado`, `indisponivel`, `sem_resultado`, `credencial_recusada`, `limite_fornecedor`, `resposta_invalida`, `documento_invalido`, `falha_rede`, `http_<n>`, `erro_fornecedor`) ou `sem_integracao` (fonte sem fornecedor aprovado: nada foi consultado).
+`situacao` por fonte: `ok`, `falha` (com `erro`: `tempo_esgotado`, `indisponivel`, `sem_resultado`, `sem_saldo`, `credencial_recusada`, `limite_fornecedor`, `resposta_invalida`, `documento_invalido`, `falha_rede`, `http_<n>`, `erro_fornecedor`; do Serpro: `cpf_inexistente`, `nascimento_divergente`, `nascimento_obrigatorio`, `titular_menor_de_idade`, `dados_recusados_pela_fonte`) ou `sem_integracao` (fonte sem fornecedor aprovado: nada foi consultado).
 
 Valores sempre em **centavos** (inteiros). Datas `AAAA-MM-DD`; instantes em ISO 8601 UTC.
 
-Códigos de alerta: `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`.
+Processos podem trazer `identificadoPor` (`cpf` ou `nome`). Os ligados ao titular só pelo nome saem com `revisarIdentidade: true`.
+
+Códigos de alerta: `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`.
 
 ## 3. Obter documentos
 
@@ -117,6 +119,6 @@ Códigos de alerta: `consulta_falhou`, `sem_integracao`, `nome_divergente`, `sit
 
 - `GET /saude` (sem autenticação): `{"ok": true}`.
 - `GET /v1/fontes`: fornecedor ativo em cada fonte.
-- `GET /v1/metricas?desde=AAAA-MM-DD`: chamadas por fornecedor (quantidade, falhas por código, tempo médio e máximo) e análises por situação de revisão. Base para medir custo e divergências no piloto.
+- `GET /v1/metricas?desde=AAAA-MM-DD`: chamadas por fornecedor (quantidade, falhas por código, tempo médio e máximo, custo informado pelo fornecedor em centavos) e análises por situação de revisão. Base para medir custo e divergências no piloto.
 - `GET /v1/auditoria?desde=AAAA-MM-DD&limite=200`: eventos (quem, quando, o quê), sem CPF.
 - `POST /v1/manutencao/expurgo`: força a remoção do que passou do prazo (também roda a cada hora).
