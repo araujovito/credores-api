@@ -1,0 +1,56 @@
+'use strict'
+// Contrato entre o serviço e cada fornecedor.
+//
+// Um módulo de fornecedor exporta criar({ fonte, env }) e devolve:
+//   { nome: string, consultar(pedido) => Promise<{ dados, documentos? }> }
+//
+// pedido = { cpf, nome, nascimento?, nomeMae?, idempotencia, signal, cenario? }
+//   idempotencia: chave estável por (operação, fonte). Repassar ao fornecedor
+//                 (ex.: cabeçalho Idempotency-Key) evita cobrança em dobro.
+//   signal: AbortSignal acionado quando o tempo limite estoura.
+//
+// documentos = [{ tipo: 'application/pdf', nome: 'certidao.pdf', conteudo: Buffer }]
+//   Documento original emitido pela fonte (certidão, comprovante, relatório).
+//
+// dados, conforme a fonte:
+//   cadastro:   { nome, nascimento: 'AAAA-MM-DD', situacao }
+//   criminal:   { resultado: 'nada_consta' | 'consta', abrangencia, emitidaEm: 'AAAA-MM-DD', codigoValidacao? }
+//   financeiro: { registros: [{ id, credor, data: 'AAAA-MM-DD', valorCentavos: inteiro | null }] }
+//   judicial:   { completo: boolean, processos: [{ numeroCnj, polo, classe, situacao, parteNome }] }
+//               completo=false quando nem todas as páginas foram percorridas.
+
+class ErroFonte extends Error {
+  constructor(codigo, mensagem) { super(mensagem || codigo); this.codigo = codigo }
+}
+
+const TIPOS_DOCUMENTO = new Set(['application/pdf', 'image/png', 'image/jpeg', 'text/html', 'application/json', 'text/plain'])
+const data = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
+const texto = v => typeof v === 'string' && v.trim().length > 0 && v.length <= 500
+const opcional = (v, f) => v === undefined || v === null || f(v)
+
+const VALIDADORES = {
+  cadastro: d => texto(d.nome) && data(d.nascimento) && texto(d.situacao),
+  criminal: d => ['nada_consta', 'consta'].includes(d.resultado) && texto(d.abrangencia) && data(d.emitidaEm) && opcional(d.codigoValidacao, texto),
+  financeiro: d => Array.isArray(d.registros) && d.registros.length <= 1000 && d.registros.every(r =>
+    opcional(r.id, texto) && texto(r.credor) && data(r.data) &&
+    (r.valorCentavos === null || (Number.isSafeInteger(r.valorCentavos) && r.valorCentavos >= 0))),
+  judicial: d => typeof d.completo === 'boolean' && Array.isArray(d.processos) && d.processos.length <= 5000 && d.processos.every(p =>
+    texto(p.numeroCnj) && texto(p.polo) && opcional(p.classe, texto) && opcional(p.situacao, texto) && opcional(p.parteNome, texto)),
+}
+
+function validarResposta(fonte, resposta, limiteDocumentoBytes) {
+  if (!resposta || typeof resposta !== 'object' || !resposta.dados || !VALIDADORES[fonte](resposta.dados)) {
+    throw new ErroFonte('resposta_invalida')
+  }
+  const documentos = resposta.documentos ?? []
+  if (!Array.isArray(documentos) || documentos.length > 10) throw new ErroFonte('resposta_invalida')
+  for (const doc of documentos) {
+    if (!TIPOS_DOCUMENTO.has(doc.tipo) || !texto(doc.nome) || !Buffer.isBuffer(doc.conteudo) ||
+        doc.conteudo.length === 0 || doc.conteudo.length > limiteDocumentoBytes) {
+      throw new ErroFonte('documento_invalido')
+    }
+  }
+  return { dados: resposta.dados, documentos }
+}
+
+module.exports = { ErroFonte, validarResposta, TIPOS_DOCUMENTO }
