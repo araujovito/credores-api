@@ -11,7 +11,7 @@ function exigirUrlSegura(url, nomeVariavel) {
   return u
 }
 
-async function requisitar(url, { metodo = 'GET', cabecalhos = {}, corpo, idempotencia, signal } = {}) {
+async function requisitar(url, { metodo = 'GET', cabecalhos = {}, corpo, idempotencia, signal, aceitar = [], corpoBruto } = {}) {
   let resposta
   try {
     resposta = await fetch(url, {
@@ -22,23 +22,28 @@ async function requisitar(url, { metodo = 'GET', cabecalhos = {}, corpo, idempot
         ...(idempotencia ? { 'idempotency-key': idempotencia } : {}),
         ...cabecalhos,
       },
-      body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
+      body: corpoBruto ?? (corpo !== undefined ? JSON.stringify(corpo) : undefined),
       signal,
       redirect: 'error',
     })
   } catch (e) {
     throw new ErroFonte(signal?.aborted ? 'tempo_esgotado' : 'falha_rede')
   }
+  if (aceitar.includes(resposta.status)) return resposta
   if (resposta.status === 404) throw new ErroFonte('sem_resultado')
+  if (resposta.status === 402) throw new ErroFonte('sem_saldo')
   if (resposta.status === 401 || resposta.status === 403) throw new ErroFonte('credencial_recusada')
   if (resposta.status === 429) throw new ErroFonte('limite_fornecedor')
   if (!resposta.ok) throw new ErroFonte(`http_${resposta.status}`)
   return resposta
 }
 
-async function requisitarJson(url, opcoes) {
-  const r = await requisitar(url, opcoes)
+async function lerJson(r) {
   try { return await r.json() } catch { throw new ErroFonte('resposta_invalida') }
+}
+
+async function requisitarJson(url, opcoes) {
+  return lerJson(await requisitar(url, opcoes))
 }
 
 async function requisitarBinario(url, opcoes, limiteBytes) {
@@ -48,4 +53,4 @@ async function requisitarBinario(url, opcoes, limiteBytes) {
   return { tipo: (r.headers.get('content-type') || '').split(';')[0].trim(), conteudo: bytes }
 }
 
-module.exports = { exigirUrlSegura, requisitar, requisitarJson, requisitarBinario }
+module.exports = { exigirUrlSegura, requisitar, requisitarJson, requisitarBinario, lerJson }

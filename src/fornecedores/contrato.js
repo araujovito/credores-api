@@ -18,6 +18,9 @@
 //   financeiro: { registros: [{ id, credor, data: 'AAAA-MM-DD', valorCentavos: inteiro | null }] }
 //   judicial:   { completo: boolean, processos: [{ numeroCnj, polo, classe, situacao, parteNome }] }
 //               completo=false quando nem todas as páginas foram percorridas.
+//               identificadoPor? 'cpf' | 'nome': como a parte foi ligada ao titular.
+//
+// custoCentavos? (na resposta): custo informado pelo fornecedor, vai para as métricas.
 
 class ErroFonte extends Error {
   constructor(codigo, mensagem) { super(mensagem || codigo); this.codigo = codigo }
@@ -35,7 +38,8 @@ const VALIDADORES = {
     opcional(r.id, texto) && texto(r.credor) && data(r.data) &&
     (r.valorCentavos === null || (Number.isSafeInteger(r.valorCentavos) && r.valorCentavos >= 0))),
   judicial: d => typeof d.completo === 'boolean' && Array.isArray(d.processos) && d.processos.length <= 5000 && d.processos.every(p =>
-    texto(p.numeroCnj) && texto(p.polo) && opcional(p.classe, texto) && opcional(p.situacao, texto) && opcional(p.parteNome, texto)),
+    texto(p.numeroCnj) && texto(p.polo) && opcional(p.classe, texto) && opcional(p.situacao, texto) && opcional(p.parteNome, texto) &&
+    opcional(p.identificadoPor, v => ['cpf', 'nome'].includes(v))),
 }
 
 function validarResposta(fonte, resposta, limiteDocumentoBytes) {
@@ -50,7 +54,9 @@ function validarResposta(fonte, resposta, limiteDocumentoBytes) {
       throw new ErroFonte('documento_invalido')
     }
   }
-  return { dados: resposta.dados, documentos }
+  const custo = resposta.custoCentavos
+  const custoCentavos = Number.isSafeInteger(custo) && custo >= 0 ? custo : null
+  return { dados: resposta.dados, documentos, custoCentavos }
 }
 
 module.exports = { ErroFonte, validarResposta, TIPOS_DOCUMENTO }

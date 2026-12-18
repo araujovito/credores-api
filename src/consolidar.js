@@ -23,6 +23,7 @@ function consolidar(fontes, nomeAutorizado) {
       alerta('cadastro', 'nome_divergente', 'O nome retornado difere do nome no termo de autorização. Conferir identidade.')
     }
     if (normalizarNome(cadastro.situacao) !== 'REGULAR') alerta('cadastro', 'situacao_cpf', `Situação do CPF: ${cadastro.situacao}.`)
+    if (cadastro.parcial) alerta('cadastro', 'cadastro_parcial', 'A fonte devolveu o cadastro incompleto.')
   }
   const nomeReferencia = normalizarNome(cadastro?.nome || nomeAutorizado)
 
@@ -57,7 +58,8 @@ function consolidar(fontes, nomeAutorizado) {
       const chave = `${p.numeroCnj}|${normalizarNome(p.polo)}`
       if (vistos.has(chave)) continue
       vistos.add(chave)
-      const revisarIdentidade = Boolean(p.parteNome) && normalizarNome(p.parteNome) !== nomeReferencia
+      const revisarIdentidade = (Boolean(p.parteNome) && normalizarNome(p.parteNome) !== nomeReferencia) ||
+        (p.identificadoPor !== undefined && p.identificadoPor !== 'cpf')
       if (revisarIdentidade) possiveisHomonimos++
       grupos[poloDe(p.polo)].push({ ...p, revisarIdentidade })
     }

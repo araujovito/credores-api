@@ -69,7 +69,8 @@ create table if not exists chamadas_fornecedor (
   fornecedor text not null,
   situacao text not null,
   codigo_erro text,
-  duracao_ms integer not null
+  duracao_ms integer not null,
+  custo_centavos integer
 );
 
 create table if not exists auditoria (
@@ -88,6 +89,8 @@ function abrirBanco(arquivo) {
   const db = new DatabaseSync(arquivo)
   db.exec('pragma journal_mode = wal; pragma foreign_keys = on; pragma secure_delete = on; pragma busy_timeout = 5000;')
   db.exec(ESQUEMA)
+  const colunas = db.prepare('pragma table_info(chamadas_fornecedor)').all().map(c => c.name)
+  if (!colunas.includes('custo_centavos')) db.exec('alter table chamadas_fornecedor add column custo_centavos integer')
   if (arquivo !== ':memory:') fs.chmodSync(arquivo, 0o600)
   return db
 }

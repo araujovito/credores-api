@@ -150,8 +150,8 @@ function criarServico({ db, config, fornecedores }) {
     let resultado
     try {
       const resposta = await Promise.race([fornecedor.consultar({ ...pedido, idempotencia: `${pedido.idOperacao}:${fonte}`, signal: controle.signal }), limite])
-      const { dados, documentos } = validarResposta(fonte, resposta, config.limiteDocumentoBytes)
-      resultado = { situacao: 'ok', dados, documentos }
+      const { dados, documentos, custoCentavos } = validarResposta(fonte, resposta, config.limiteDocumentoBytes)
+      resultado = { situacao: 'ok', dados, documentos, custoCentavos }
     } catch (e) {
       // Só o código do erro: mensagens de fornecedor podem conter dado pessoal.
       resultado = { situacao: 'falha', erro: controle.signal.aborted ? 'tempo_esgotado' : e instanceof ErroFonte ? e.codigo : 'erro_fornecedor' }
@@ -161,8 +161,8 @@ function criarServico({ db, config, fornecedores }) {
     resultado.fornecedor = fornecedor.nome
     resultado.duracaoMs = Date.now() - inicio
     resultado.consultadaEm = new Date(config.agora()).toISOString()
-    db.prepare('insert into chamadas_fornecedor (em, fonte, fornecedor, situacao, codigo_erro, duracao_ms) values (?, ?, ?, ?, ?, ?)')
-      .run(config.agora(), fonte, fornecedor.nome, resultado.situacao, resultado.erro ?? null, resultado.duracaoMs)
+    db.prepare('insert into chamadas_fornecedor (em, fonte, fornecedor, situacao, codigo_erro, duracao_ms, custo_centavos) values (?, ?, ?, ?, ?, ?, ?)')
+      .run(config.agora(), fonte, fornecedor.nome, resultado.situacao, resultado.erro ?? null, resultado.duracaoMs, resultado.custoCentavos ?? null)
     return resultado
   }
 
@@ -371,7 +371,7 @@ function criarServico({ db, config, fornecedores }) {
   function metricas(operador, { desde } = {}) {
     if (desde !== undefined && !ehData(desde)) throw invalido('desde deve estar no formato AAAA-MM-DD.')
     const inicio = desde ? Date.parse(desde + 'T00:00:00Z') : 0
-    const chamadas = db.prepare(`select fonte, fornecedor, situacao, codigo_erro, count(*) quantidade, round(avg(duracao_ms)) media_ms, max(duracao_ms) maximo_ms
+    const chamadas = db.prepare(`select fonte, fornecedor, situacao, codigo_erro, count(*) quantidade, round(avg(duracao_ms)) media_ms, max(duracao_ms) maximo_ms, sum(custo_centavos) custo_informado_centavos
       from chamadas_fornecedor where em >= ? group by fonte, fornecedor, situacao, codigo_erro order by fonte`).all(inicio)
     const analises = db.prepare(`select situacao, revisao, count(*) quantidade from analises where criada_em >= ? group by situacao, revisao`).all(inicio)
     const fontesCompletas = db.prepare(`select count(*) n from analises where criada_em >= ? and situacao = 'concluida'`).get(inicio).n
