@@ -51,8 +51,15 @@ O serviço cuida do resto: tempo limite (`signal`), validação da resposta, cif
 |---|---|---|
 | cadastro | `serpro` | **Pronto.** Escrito a partir da documentação oficial da Consulta CPF v3 e testado contra servidor que reproduz as respostas, os códigos de erro e os CPFs de teste dela. O endpoint real foi chamado e respondeu, mas pediu credencial. Falta a credencial. |
 | judicial | `escavador` | **Pronto.** Escrito a partir da documentação oficial da API v2 (`/api/v2/envolvido/processos`), com paginação por cursor e custo pelo cabeçalho `Creditos-Utilizados`. Falta o token. |
-| financeiro | — | Sem módulo: a API da Serasa não tem documentação pública. Escrever depois do contrato, seguindo o modelo acima. |
-| criminal | — | Sem módulo: não há API pública de certidão criminal. Fica `desativada` até haver fornecedor autorizado. |
+| financeiro | — | Sem módulo: a Serasa entrega o layout da API pelo representante comercial ou pela central (11) 3003-7372, segundo o [portal de integração](https://www.serasaexperian.com.br/portal-integracao/). Também há intermediários, como TecnoSpeed e Asaas. |
+| criminal | — | Sem módulo. Opções verificadas em 18/12/2026 estão na seção abaixo. |
+
+### Certidão criminal: opções verificadas
+
+- **API oficial da PF** ([Conecta gov.br](https://www.gov.br/conecta/catalogo/apis/antecedentes-criminais)): o acesso é só para "órgão Público Federal e Estadual". Ela devolve número do requerimento e mensagem ("Nada consta" ou comparecimento a uma unidade da PF). Pelo próprio catálogo, não emite certidão "consta", por causa dos homônimos.
+- **Infosimples** ([página do produto](https://infosimples.com/consultas/antecedentes-criminais-pf-emit/)): emite a certidão da PF a partir do portal público. Parâmetros: nome, nascimento, CPF, nome da mãe, nome do pai e UF de nascimento. Retorno: código, número, emissão, validade e se conseguiu emitir negativa. A documentação da API só abre com conta, então o módulo fica para depois do cadastro.
+- **Direct Data** ([catálogo](https://directd.com.br/central-de-ajuda/apis/catalogo/PoliciaFederalAntecedentesCriminais)): certidão federal e certidões de 18 Tribunais de Justiça.
+- Em qualquer opção, a certidão federal não cobre registros estaduais. Pela PF, quem tem homônimo pode não conseguir emitir pela internet: trate como `falha` com código próprio, nunca como "nada consta". Registre `nomeMae` na autorização, porque é pedido por essas fontes.
 
 ### Serpro (cadastro)
 
