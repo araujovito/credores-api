@@ -61,6 +61,9 @@ O serviço cuida do resto: tempo limite (`signal`), validação da resposta, cif
 - O catálogo público está em `https://infosimples.com/consultas/apis.json`: 852 APIs, com parâmetros, campos e adicional de preço. Foi a partir dele que estas fontes foram escolhidas.
 - Base comum em `src/fornecedores/infosimples.js`: código no corpo da resposta, custo de `header.price`, comprovante de `site_receipt`. O timeout enviado nunca fica abaixo de 15 s, porque abaixo disso a API responde 604.
 - Para processos **não** há na Infosimples uma busca nacional por CPF. As APIs de tribunal exigem filtros: o TJRJ pede comarca e período, e o TRF2 respondeu "peça restrita". A busca por CPF em todos os tribunais continua sendo o Escavador.
+- **Processos no RJ pela Infosimples, testados em 18/12/2026 e descartados:**
+  - `tribunal/trf2/certidao` expirou depois de 120 s (605, não cobrado), então não dá para depender dela;
+  - `tribunal/trt1/ceat` respondeu em 18 s (R$ 0,26), mas só diz se há ação trabalhista, sem lista, polo ou valor. Quem processou o antigo empregador também "consta", o que confundiria o relatório. Débito trabalhista já aparece na CNDT, que fica na fonte `dividas`.
 - A **PGFN demora até cerca de 20 s** e devolve 612 ("nenhum devedor"), que **é cobrado e significa não consta**. Use `TEMPO_LIMITE_MS_DIVIDAS=60000`.
 
 ### Infosimples (criminal)
