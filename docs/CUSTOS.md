@@ -66,5 +66,34 @@ Referência: na Jusfy, 1 crédito por consulta (≈ R$ 3,78 no Black, R$ 5,85 no
 | [Vigilant/TrackJud](https://trackjud.com.br/en/pricing) | estaduais e federais em parte do país; sem trabalhistas nem superiores | R$ 0,07 a 0,10 por tribunal (até 10 processos) | pacote de R$ 20 | 5 créditos |
 | Infosimples (conta que já existe) | um tribunal por chamada: TJRJ eproc, TJSC, TJMG, TJPR, TRF1/2/3/5/6 | ≈ R$ 0,26 por tribunal | o mínimo de R$ 100 já é pago | — |
 | [Escavador](https://suporte-api.escavador.com/hc/pt-br/articles/49180507067163) | nacional | ≈ R$ 4,50 (exemplo do próprio suporte) | não informado | — |
-| JUDIT | nacional | R$ 0,07 a 6,00 | R$ 1.000/mês | não |
+| [Judit](https://judit.io/planos-api/) | nacional; no RJ: TJRJ (PJe), TRF2/JFRJ, TRT1, TRE-RJ | R$ 1,50 a 6,00 por busca (ver seção abaixo) | pacote de R$ 5.000 ou R$ 1.000/mês em contrato anual | sim, valor não informado |
 | DataJud (CNJ) | nacional, grátis | não busca por CPF | — | — |
+
+## Judit: processos do RJ com autos na íntegra (levantado em 18/12/2026)
+
+Pedido: buscar todos os processos do CPF nos tribunais do RJ e conseguir ler os autos completos. A Judit é a única entre as pesquisadas que declara as duas coisas: cobre TJRJ (PJe, 1ª e 2ª instância), TRF2/JFRJ (eproc), TRT1 (PJe) e TRE-RJ ([cobertura](https://judit.io/cobertura-dos-tribunais/)) e vende "Autos processuais (Anexos)" em PDF. Não exige token de advogado para processo público. Processo em segredo de justiça só com credencial de advogado vinculado ao processo ("Cofre de Credenciais"). Nada foi testado.
+
+**Entrada mínima** ([planos-api](https://judit.io/planos-api/), atualizada em abril/2026): pré-pago a partir de um pacote de **R$ 5.000**; pós-pago ("API Anual") a partir da faixa de **R$ 1.000/mês**. Tem link de teste grátis, mas a página não diz o valor do crédito.
+
+Preços na faixa de entrada (no pacote de R$ 100 mil ou na faixa de R$ 35 mil/mês, caem bastante):
+
+| Serviço | Pré-pago (R$ 5 mil) | Pós-pago (R$ 1 mil/mês) | Unidade, como está escrito |
+|---|---|---|---|
+| Processos pelo CPF, base da Judit (Data Lake) | R$ 1,50 | R$ 1,50 | "a cada 1.000 processos retornados" |
+| Processos pelo CPF, tribunais em tempo real (On Demand) | R$ 6,00 | R$ 6,00 | "a cada 1.000 processos retornados" |
+| Só contar os processos (Contador) | R$ 1,00 | R$ 0,50 | por transação |
+| Capa e movimentações de um processo (por CNJ) | R$ 1,50 | R$ 0,25 | por transação |
+| **Autos processuais (anexos)** | R$ 5,00 | R$ 3,50 | pré: "a cada 1.000 anexos retornados"; pós: "cobrança mensal em caso de monitoramento ativo" |
+| Dados cadastrais, Receita em tempo real | R$ 0,50 | R$ 0,20 | por transação |
+| Mandado de prisão | R$ 1,50 | R$ 1,00 | por transação |
+
+**Dúvidas em aberto, que mudam a conta** (perguntar por escrito na [proposta](https://produto.judit.io/api) ou conferir na [calculadora](https://judit.io/calculadora-api)):
+
+1. "A cada 1.000 processos retornados": a leitura provável é R$ 1,50 ou R$ 6,00 **por busca de CPF**, cobrando de novo só acima de mil processos. Não está escrito assim.
+2. Autos: R$ 5,00 por processo baixado (lote de até mil anexos) ou por documento? No pós-pago a unidade não é explicada.
+3. A documentação técnica ([request-document](https://docs.judit.io/requests/request-document)) fala em "cobrança por requisição", o que não bate com a tabela.
+4. Quais tribunais do RJ entregam de fato os PDFs. Nenhum fornecedor menciona o sistema antigo do TJRJ (DCP).
+
+**Estimativa**, se as leituras 1 e 2 estiverem certas: cerca de R$ 6 por CPF para achar os processos nos tribunais, mais R$ 5 por processo cujos autos forem baixados. A Jusfy custa de R$ 3,78 a R$ 15,40 por busca e não entrega os autos.
+
+**Conclusão provisória:** a Judit só compensa com volume para gastar ao menos R$ 1 mil por mês, ou adiantando R$ 5 mil. Para poucas análises, o BuscaProcessos entra mais barato (R$ 2,00 por CPF, recarga mínima de R$ 150, R$ 50 grátis). Mas ele não informa se entrega os autos e não acessa segredo de justiça.
