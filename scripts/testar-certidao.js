@@ -18,7 +18,8 @@ const infosimples = require('../src/fornecedores/infosimples-pf')
   const nome = (await rl.question('Nome completo: ')).trim()
   const nascimento = (await rl.question('Data de nascimento (AAAA-MM-DD): ')).trim()
   const cpf = normalizarCpf(await rl.question('CPF: '))
-  const nomeMae = (await rl.question('Nome da mãe (Enter para pular): ')).trim() || undefined
+  const nomeMae = (await rl.question('Nome da mãe, como no documento (Enter para pular): ')).trim() || undefined
+  const ufNascimento = (await rl.question('UF de nascimento, ex.: RJ (Enter para pular): ')).trim().toUpperCase() || undefined
   rl.close()
   if (!cpf || !/^\d{4}-\d{2}-\d{2}$/.test(nascimento) || !nome) { console.log('Dados inválidos.'); process.exitCode = 1; return }
 
@@ -27,7 +28,7 @@ const infosimples = require('../src/fornecedores/infosimples-pf')
   console.log('Emitindo... (pode levar até', limite / 1000, 's)')
   const inicio = Date.now()
   try {
-    const r = await fonte.consultar({ cpf, nome, nascimento, nomeMae, signal: AbortSignal.timeout(limite) })
+    const r = await fonte.consultar({ cpf, nome, nascimento, nomeMae, ufNascimento, signal: AbortSignal.timeout(limite) })
     const { dados, documentos, custoCentavos } = validarResposta('criminal', r, 5 * 1024 * 1024)
     console.log(`\nResultado: ${dados.resultado}  (${((Date.now() - inicio) / 1000).toFixed(1)} s, custo ${custoCentavos ?? '?'} centavos)`)
     console.log(`Emitida em ${dados.emitidaEm}, válida até ${dados.validaAte ?? '?'}, código ${dados.codigoValidacao ?? '?'}`)
@@ -40,6 +41,7 @@ const infosimples = require('../src/fornecedores/infosimples-pf')
     if (!documentos.length) console.log('Sem comprovante baixado.')
   } catch (e) {
     console.log(`\nFalhou: ${e.codigo || e.message}${e.custoCentavos != null ? ` (cobrado: ${e.custoCentavos} centavos)` : ''}`)
+    if (e.detalhe) console.log(`Resposta da fonte: ${e.detalhe}`)
     process.exitCode = 1
   }
 })()

@@ -37,11 +37,12 @@ function criar({ env }) {
 
   return {
     nome: 'infosimples-pf',
-    async consultar({ cpf, nome, nascimento, nomeMae, signal }) {
+    async consultar({ cpf, nome, nascimento, nomeMae, ufNascimento, signal }) {
       // birthdate é obrigatório e a chamada pode ser cobrada: não chama sem ele.
       if (!nascimento) throw new ErroFonte('nascimento_obrigatorio')
       const form = new URLSearchParams({ token, nome, birthdate: nascimento, cpf, timeout: timeoutSegundos })
       if (nomeMae) form.set('nome_mae', nomeMae)
+      if (ufNascimento) form.set('uf_nascimento', ufNascimento)
 
       const r = await requisitar(url, {
         metodo: 'POST',
@@ -73,6 +74,8 @@ function criar({ env }) {
       } else {
         const erro = new ErroFonte(ERROS[j?.code] || (Number.isInteger(j?.code) ? 'fonte_indisponivel' : 'resposta_invalida'))
         if (j?.header?.billable === true) erro.custoCentavos = custoCentavos ?? null // erro cobrado: entra nas métricas
+        // Texto da fonte só para diagnóstico em tela; o serviço grava apenas o código.
+        erro.detalhe = `${j?.code}: ${Array.isArray(j?.errors) ? j.errors.join('; ') : ''}`.slice(0, 300)
         throw erro
       }
 

@@ -35,6 +35,7 @@ Nenhuma consulta é feita sem uma autorização válida cujo escopo cubra as fon
   "nome": "Marina Exemplo",
   "nascimento": "1987-05-14",
   "nomeMae": "Opcional, se a certidão exigir",
+  "ufNascimento": "RJ",
   "finalidade": "Texto da finalidade, igual ao do termo",
   "escopos": ["cadastro", "criminal", "financeiro", "judicial"],
   "concedidaEm": "2026-12-18",

@@ -77,6 +77,8 @@ function criarServico({ db, config, fornecedores }) {
     const nascimento = entrada.nascimento ?? null
     if (nascimento !== null && !ehData(nascimento)) throw invalido('nascimento deve estar no formato AAAA-MM-DD.')
     const nomeMae = entrada.nomeMae == null ? null : textoObrigatorio(entrada.nomeMae, 'nomeMae', 200)
+    const ufNascimento = entrada.ufNascimento == null ? null : String(entrada.ufNascimento).toUpperCase()
+    if (ufNascimento !== null && !/^[A-Z]{2}$/.test(ufNascimento)) throw invalido('ufNascimento deve ter 2 letras (ex.: RJ).')
 
     const escopos = entrada.escopos
     if (!Array.isArray(escopos) || !escopos.length || escopos.some(e => !FONTES.includes(e)) || new Set(escopos).size !== escopos.length) {
@@ -101,7 +103,7 @@ function criarServico({ db, config, fornecedores }) {
     transacao(db, () => {
       db.prepare(`insert into autorizacoes (id, cpf_hmac, dados, escopos, concedida_em, valida_ate, termo_sha256, termo_tipo, termo, registrada_por, registrada_em)
                   values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        id, cpfHmac, cifrarJson(chaveCifra, { cpf, nome, finalidade, nascimento, nomeMae }, `autorizacao:${id}`),
+        id, cpfHmac, cifrarJson(chaveCifra, { cpf, nome, finalidade, nascimento, nomeMae, ufNascimento }, `autorizacao:${id}`),
         JSON.stringify(escopos), concedidaEm, validaAte, termoSha, termo.tipo,
         cifrar(chaveCifra, bytes, `termo:${id}`), operador, config.agora())
       auditar(operador, 'autorizacao.registrada', id, { cpfHmac, escopos, validaAte, termoSha })
@@ -211,8 +213,8 @@ function criarServico({ db, config, fornecedores }) {
         operador, config.agora(), config.agora() + config.retencaoAnaliseDias * DIA)
     }
 
-    const { cpf, nome, nascimento, nomeMae } = autorizacao._dados
-    const pedido = { cpf, nome, nascimento, nomeMae, idOperacao, cenario }
+    const { cpf, nome, nascimento, nomeMae, ufNascimento } = autorizacao._dados
+    const pedido = { cpf, nome, nascimento, nomeMae, ufNascimento, idOperacao, cenario }
     let porFonte
     try {
       const resultados = await Promise.all(ordenadas.map(f => consultarFonte(f, fornecedores[f], pedido)))
