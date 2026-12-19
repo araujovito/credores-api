@@ -52,11 +52,12 @@ O serviço cuida do resto: tempo limite (`signal`), validação da resposta, cif
 | cadastro | `serpro` | **Pronto.** Escrito a partir da documentação oficial da Consulta CPF v3 e testado contra servidor que reproduz as respostas, os códigos de erro e os CPFs de teste dela. O endpoint real foi chamado e respondeu, mas pediu credencial. Falta a credencial. |
 | judicial | `escavador` | **Pronto.** Escrito a partir da documentação oficial da API v2 (`/api/v2/envolvido/processos`), com paginação por cursor e custo pelo cabeçalho `Creditos-Utilizados`. Falta o token. |
 | financeiro | — | Sem módulo: a Serasa entrega o layout da API pelo representante comercial ou pela central (11) 3003-7372, segundo o [portal de integração](https://www.serasaexperian.com.br/portal-integracao/). Também há intermediários, como TecnoSpeed e Asaas. |
-| criminal | `infosimples-pf` | **Pronto e com conta criada.** Escrito a partir da documentação da Infosimples, vista logado, e testado contra servidor que reproduz as respostas dela. |
+| criminal | `infosimples-pf` | **Funcionando na fonte real.** Em 18/12/2026 emitiu uma certidão da PF de verdade, com a autorização do titular: nada consta, PDF oficial com QR Code, 3 s, R$ 0,26. |
 
 ### Infosimples (criminal)
 
-- **Chamada:** `POST https://api.infosimples.com/api/v2/consultas/antecedentes-criminais/pf/emit`, formulário com `token`, `nome`, `birthdate` (obrigatórios), `cpf`, `nome_mae` e `timeout` (em segundos, enviado como o nosso limite menos 5).
+- **Chamada:** `POST https://api.infosimples.com/api/v2/consultas/antecedentes-criminais/pf/emit`, formulário com `token`, `nome`, `birthdate`, `cpf`, `nome_mae`, `uf_nascimento` (se houver) e `timeout` (em segundos, enviado como o nosso limite menos 5).
+- **Nome da mãe é obrigatório na prática.** A documentação o lista como opcional, mas no teste real, sem ele, a PF recusou (608) e **a chamada foi cobrada**. O módulo agora recusa antes de chamar (`nome_mae_obrigatorio`). Registre `nomeMae` na autorização, exatamente como no documento.
 - **Resultado:**
   - `conseguiu_emitir_certidao_negativa = true` vira `nada_consta`, com código de validação, emissão e validade;
   - `false`, ou o código 620 ("entre em contato com um posto de atendimento"), vira **`nao_emitida`**, nunca `consta`. A própria fonte avisa que o não fornecimento do atestado não implica pendência criminal. Sai o alerta `certidao_nao_emitida`.

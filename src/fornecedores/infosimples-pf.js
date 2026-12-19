@@ -40,8 +40,10 @@ function criar({ env }) {
     async consultar({ cpf, nome, nascimento, nomeMae, ufNascimento, signal }) {
       // birthdate é obrigatório e a chamada pode ser cobrada: não chama sem ele.
       if (!nascimento) throw new ErroFonte('nascimento_obrigatorio')
+      // Teste real (18/12/2026): sem nome da mãe a PF recusou e a chamada foi cobrada.
+      if (!nomeMae) throw new ErroFonte('nome_mae_obrigatorio')
       const form = new URLSearchParams({ token, nome, birthdate: nascimento, cpf, timeout: timeoutSegundos })
-      if (nomeMae) form.set('nome_mae', nomeMae)
+      form.set('nome_mae', nomeMae)
       if (ufNascimento) form.set('uf_nascimento', ufNascimento)
 
       const r = await requisitar(url, {

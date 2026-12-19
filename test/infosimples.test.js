@@ -73,14 +73,15 @@ test('Infosimples PF: emissão, comprovante, não emitida, erros e custo', async
     assert.equal(tipo, 'application/x-www-form-urlencoded')
     assert.deepEqual(p, { token: 'tk', nome: 'Marina Exemplo', birthdate: '1987-05-14', cpf: '52998224725', timeout: '85', nome_mae: 'Mae Exemplo' })
 
-    assert.equal((await a.consultar({ cpf: '52998224725', nome: 'Negativa Falhou', nascimento: '1987-05-14' })).dados.resultado, 'nao_emitida')
-    assert.equal((await a.consultar({ cpf: '52998224725', nome: 'Homonimo', nascimento: '1987-05-14' })).dados.resultado, 'nao_emitida')
-    await assert.rejects(a.consultar({ cpf: '52998224725', nome: 'Ninguem', nascimento: '1987-05-14' }), e => e.codigo === 'sem_resultado' && e.custoCentavos === null)
-    await assert.rejects(a.consultar({ cpf: '52998224725', nome: 'Captcha', nascimento: '1987-05-14' }), e => e.codigo === 'fonte_indisponivel' && e.custoCentavos === undefined)
-    await assert.rejects(infosimples.criar({ env: { ...env, INFOSIMPLES_TOKEN: 'x' } }).consultar({ cpf: '1', nome: 'A', nascimento: '1987-05-14' }), e => e.codigo === 'credencial_recusada')
+    assert.equal((await a.consultar({ cpf: '52998224725', nome: 'Negativa Falhou', nascimento: '1987-05-14', nomeMae: 'M' })).dados.resultado, 'nao_emitida')
+    assert.equal((await a.consultar({ cpf: '52998224725', nome: 'Homonimo', nascimento: '1987-05-14', nomeMae: 'M' })).dados.resultado, 'nao_emitida')
+    await assert.rejects(a.consultar({ cpf: '52998224725', nome: 'Ninguem', nascimento: '1987-05-14', nomeMae: 'M' }), e => e.codigo === 'sem_resultado' && e.custoCentavos === null)
+    await assert.rejects(a.consultar({ cpf: '52998224725', nome: 'Captcha', nascimento: '1987-05-14', nomeMae: 'M' }), e => e.codigo === 'fonte_indisponivel' && e.custoCentavos === undefined)
+    await assert.rejects(infosimples.criar({ env: { ...env, INFOSIMPLES_TOKEN: 'x' } }).consultar({ cpf: '1', nome: 'A', nascimento: '1987-05-14', nomeMae: 'M' }), e => e.codigo === 'credencial_recusada')
 
     const antes = f.estado.pedidos.length
-    await assert.rejects(a.consultar({ cpf: '52998224725', nome: 'A' }), e => e.codigo === 'nascimento_obrigatorio')
+    await assert.rejects(a.consultar({ cpf: '52998224725', nome: 'A', nomeMae: 'M' }), e => e.codigo === 'nascimento_obrigatorio')
+    await assert.rejects(a.consultar({ cpf: '52998224725', nome: 'A', nascimento: '1987-05-14' }), e => e.codigo === 'nome_mae_obrigatorio')
     assert.equal(f.estado.pedidos.length, antes, 'sem nascimento não pode chamar')
     assert.throws(() => infosimples.criar({ env: {} }), /INFOSIMPLES_TOKEN/)
   } finally { await fechar(f.s) }
@@ -97,13 +98,13 @@ test('serviço com Infosimples: certidão não emitida vira alerta, nunca "const
     assert.equal(config.tempoLimitePorFonte.criminal, 90000)
     assert.equal(config.tempoLimitePorFonte.cadastro, 300)
     const servico = criarServico({ db: abrirBanco(':memory:'), config, fornecedores: carregarFornecedores(config) })
-    const aut = servico.registrarAutorizacao('ana', autorizacaoValida({ nome: 'Homonimo', escopos: ['criminal'] }))
+    const aut = servico.registrarAutorizacao('ana', autorizacaoValida({ nome: 'Homonimo', nomeMae: 'Mae Exemplo', escopos: ['criminal'] }))
     const a = await servico.executarAnalise('ana', { autorizacaoId: aut.id, fontes: ['criminal'], idOperacao: idOp() })
     assert.equal(a.fontes.criminal.dados.resultado, 'nao_emitida')
     assert.ok(a.alertas.some(x => x.codigo === 'certidao_nao_emitida'))
     assert.ok(!a.alertas.some(x => x.codigo === 'certidao_positiva'))
 
-    const aut2 = servico.registrarAutorizacao('ana', autorizacaoValida({ escopos: ['criminal'] }))
+    const aut2 = servico.registrarAutorizacao('ana', autorizacaoValida({ nomeMae: 'Mae Exemplo', escopos: ['criminal'] }))
     const b = await servico.executarAnalise('ana', { autorizacaoId: aut2.id, fontes: ['criminal'], idOperacao: idOp() })
     assert.equal(b.fontes.criminal.dados.resultado, 'nada_consta')
     assert.equal(servico.obterDocumento('ana', b.id, b.fontes.criminal.documentos[0].id).conteudo.subarray(0, 5).toString(), '%PDF-')

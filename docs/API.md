@@ -34,7 +34,7 @@ Nenhuma consulta é feita sem uma autorização válida cujo escopo cubra as fon
   "cpf": "529.982.247-25",
   "nome": "Marina Exemplo",
   "nascimento": "1987-05-14",
-  "nomeMae": "Opcional, se a certidão exigir",
+  "nomeMae": "Obrigatório para a certidão criminal (como no documento)",
   "ufNascimento": "RJ",
   "finalidade": "Texto da finalidade, igual ao do termo",
   "escopos": ["cadastro", "criminal", "financeiro", "judicial"],
@@ -89,7 +89,7 @@ Resposta `201`:
 }
 ```
 
-`situacao` por fonte: `ok`, `falha` (com `erro`: `tempo_esgotado`, `indisponivel`, `sem_resultado`, `sem_saldo`, `credencial_recusada`, `limite_fornecedor`, `resposta_invalida`, `documento_invalido`, `falha_rede`, `http_<n>`, `erro_fornecedor`; do Serpro: `cpf_inexistente`, `nascimento_divergente`, `nascimento_obrigatorio`, `titular_menor_de_idade`, `dados_recusados_pela_fonte`; da Infosimples: `dados_incompletos_na_fonte`, `dados_alterados_na_fonte`, `consulta_repetida`, `fonte_indisponivel`) ou `sem_integracao` (fonte sem fornecedor aprovado: nada foi consultado).
+`situacao` por fonte: `ok`, `falha` (com `erro`: `tempo_esgotado`, `indisponivel`, `sem_resultado`, `sem_saldo`, `credencial_recusada`, `limite_fornecedor`, `resposta_invalida`, `documento_invalido`, `falha_rede`, `http_<n>`, `erro_fornecedor`; do Serpro: `cpf_inexistente`, `nascimento_divergente`, `nascimento_obrigatorio`, `titular_menor_de_idade`, `dados_recusados_pela_fonte`; da Infosimples: `nome_mae_obrigatorio`, `dados_incompletos_na_fonte`, `dados_alterados_na_fonte`, `consulta_repetida`, `fonte_indisponivel`) ou `sem_integracao` (fonte sem fornecedor aprovado: nada foi consultado).
 
 Valores sempre em **centavos** (inteiros). Datas `AAAA-MM-DD`; instantes em ISO 8601 UTC.
 
