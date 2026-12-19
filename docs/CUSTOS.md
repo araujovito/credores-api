@@ -38,6 +38,18 @@ Uma análise completa com cadastro (Receita/CPF), certidão criminal (PF) e dív
 
 Em volume: 30 análises custam cerca de R$ 33 e 50 análises, cerca de R$ 55. Como a **franquia mínima da Infosimples é R$ 100/mês** (consumo, não taxa), até cerca de 90 análises por mês o custo efetivo fica em R$ 100. Ainda faltam processos (Escavador, preço não público) e negativações (Serasa; não existe na Infosimples).
 
+## Conta refeita: a empresa já tem Serasa (18/12/2026)
+
+A negativação sai pelo contrato da Serasa que a empresa já tem. Como entra igual em todas as combinações, ela não muda a comparação e fica fora da tabela. Valores em reais com o crédito da Jusfy a R$ 3,78 (plano Black).
+
+| Combinação | 30 análises | 50 análises | Consultas |
+|---|---|---|---|
+| A. Jusfy (cadastro + processos) | 60 créditos (≈ R$ 227) | 100 créditos (≈ R$ 378) | cadastro, processos |
+| B. Infosimples + Jusfy só para processos | 30 créditos + R$ 100 (≈ R$ 213) | 50 créditos + R$ 100 (≈ R$ 289) | + criminal e dívidas |
+| C. Infosimples + Escavador (sem Jusfy) | R$ 100 + Escavador | R$ 100 + Escavador | + criminal e dívidas |
+
+Converter créditos em reais só vale se os créditos do plano não cobrirem o mês. Se cobrirem, B e C custam R$ 100 a mais que A e acrescentam criminal e dívidas.
+
 ## O que dá para concluir agora
 
 - **O piso de custo próprio é de R$ 100/mês só na Infosimples**, por causa do consumo mínimo. Somando Serpro, Escavador e Serasa, que não têm preço público, o total pode passar da mensalidade da Jusfy em volumes de 30 a 50 análises. Sem as cotações, não dá para afirmar para que lado a conta pende.
