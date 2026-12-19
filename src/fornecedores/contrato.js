@@ -21,6 +21,9 @@
 //               completo=false quando nem todas as páginas foram percorridas.
 //               identificadoPor? 'cpf' | 'nome': como a parte foi ligada ao titular.
 //
+//   dividas:    { pgfn: Parte, trabalhista: Parte }, Parte = { situacao: 'ok'|'falha', consta?, erro?, ... }
+//               pgfn: totalCentavos (null se ilegível); trabalhista: totalProcessos, processos[]
+//
 // custoCentavos? (na resposta): custo informado pelo fornecedor, vai para as métricas.
 
 class ErroFonte extends Error {
@@ -42,6 +45,11 @@ const VALIDADORES = {
   judicial: d => typeof d.completo === 'boolean' && Array.isArray(d.processos) && d.processos.length <= 5000 && d.processos.every(p =>
     texto(p.numeroCnj) && texto(p.polo) && opcional(p.classe, texto) && opcional(p.situacao, texto) && opcional(p.parteNome, texto) &&
     opcional(p.identificadoPor, v => ['cpf', 'nome'].includes(v))),
+  dividas: d => ['pgfn', 'trabalhista'].every(k => d[k] && (
+    (d[k].situacao === 'falha' && texto(d[k].erro)) ||
+    (d[k].situacao === 'ok' && typeof d[k].consta === 'boolean'))) &&
+    (d.pgfn.totalCentavos === undefined || d.pgfn.totalCentavos === null || Number.isSafeInteger(d.pgfn.totalCentavos)) &&
+    (d.trabalhista.situacao !== 'ok' || (Number.isInteger(d.trabalhista.totalProcessos) && Array.isArray(d.trabalhista.processos))),
 }
 
 function validarResposta(fonte, resposta, limiteDocumentoBytes) {

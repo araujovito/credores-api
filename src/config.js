@@ -2,7 +2,7 @@
 const path = require('node:path')
 const fs = require('node:fs')
 
-const FONTES = ['cadastro', 'criminal', 'financeiro', 'judicial']
+const FONTES = ['cadastro', 'criminal', 'financeiro', 'judicial', 'dividas']
 
 class ErroConfig extends Error {}
 

@@ -42,6 +42,10 @@ const RESPOSTAS = {
       { id: 'NEG-3', credor: 'Financeira Teste', data: '2026-07-01', valorCentavos: null },
     ] : []),
   ] } }),
+  dividas: ({ cenario }) => ({ dados: cenario === 'vazio'
+    ? { pgfn: { situacao: 'ok', consta: false }, trabalhista: { situacao: 'ok', consta: false, totalProcessos: 0, processos: [] } }
+    : { pgfn: { situacao: 'ok', consta: true, totalCentavos: 523410, tributarioCentavos: 523410, naoTributarioCentavos: 0, naturezas: ['IRPF (simulado)'] },
+        trabalhista: cenario === 'falha' ? { situacao: 'falha', erro: 'fonte_indisponivel' } : { situacao: 'ok', consta: false, totalProcessos: 0, processos: [] } } }),
   judicial: ({ cenario, nome }) => ({ dados: {
     completo: cenario !== 'homonimo',
     processos: cenario === 'vazio' ? [] : [

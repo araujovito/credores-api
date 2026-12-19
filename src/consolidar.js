@@ -69,6 +69,20 @@ function consolidar(fontes, nomeAutorizado) {
     if (vistos.size) alerta('judicial', 'processo_nao_e_condenacao', 'Participação em processo não comprova condenação nem dívida.')
   }
 
+  if (cadastro?.anoObito) alerta('cadastro', 'titular_falecido', `A Receita registra óbito em ${cadastro.anoObito}.`)
+
+  if (fontes.dividas?.situacao === 'ok') {
+    const { pgfn, trabalhista } = fontes.dividas.dados
+    resumo.dividas = { pgfn, trabalhista }
+    for (const [parte, nomeParte] of [[pgfn, 'PGFN'], [trabalhista, 'CNDT']]) {
+      if (parte.situacao === 'falha') alerta('dividas', 'consulta_parcial', `${nomeParte} não respondeu (${parte.erro}): resultado de dívidas incompleto.`)
+    }
+    if (pgfn.consta) alerta('dividas', 'divida_ativa_uniao', pgfn.totalCentavos === null
+      ? 'Inscrito em dívida ativa da União/FGTS; valor não pôde ser lido, conferir na fonte.'
+      : `Inscrito em dívida ativa da União/FGTS: total de R$ ${(pgfn.totalCentavos / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}.`)
+    if (trabalhista.consta) alerta('dividas', 'debito_trabalhista', `Consta no Banco Nacional de Devedores Trabalhistas (${trabalhista.totalProcessos} processo(s)).`)
+  }
+
   if (fontes.criminal?.situacao === 'ok' && fontes.criminal.dados.resultado === 'nao_emitida') {
     alerta('criminal', 'certidao_nao_emitida', 'A certidão não foi emitida online. Isso não indica registro criminal: a fonte pede atendimento presencial (ex.: homônimos).')
   }
