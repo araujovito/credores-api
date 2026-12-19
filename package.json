@@ -9,6 +9,7 @@
     "start": "node src/index.js",
     "test": "node --test --test-concurrency=1 \"test/*.test.js\"",
     "chaves": "node scripts/gerar-chaves.js",
-    "custos": "node scripts/custos.js"
+    "custos": "node scripts/custos.js",
+    "dashboard": "node scripts/dashboard.js"
   }
 }

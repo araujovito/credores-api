@@ -1,0 +1,260 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.cp { display: flex; flex-direction: column; gap: var(--cds-gap-xl); }
+.cp-title { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; }
+.cp-lead { font-size: var(--cds-font-size-body); color: var(--color-fg); margin: var(--cds-gap-sm) 0 0; max-width: 60em; }
+.cp-lead b { font-variant-numeric: tabular-nums; }
+.cp-sub { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: var(--cds-gap-xs) 0 0; }
+.cp-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); }
+.cp-card h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+.cp-card .cp-note { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: 0 0 var(--cds-gap-md); }
+.cp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--cds-gap-lg); }
+.cp-chart { position: relative; min-height: 300px; }
+.cp-chart svg { display: block; width: 100%; }
+.cp-chart .tick text { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); }
+.cp-chart .domain, .cp-chart .tick line { stroke: var(--cds-chart-axis); }
+.cp-chart .cp-gridline line { stroke: var(--cds-chart-grid); }
+.cp-chart .cp-gridline .domain { display: none; }
+.cp-label { font-size: var(--cds-font-size-caption); fill: var(--color-fg); }
+.cp-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-sm); font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cp-tip .cp-tip-h { color: var(--cds-text-secondary); margin-bottom: 2px; }
+.cp-tablewrap { overflow-x: auto; }
+.cp-table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); }
+.cp-table th, .cp-table td { text-align: left; vertical-align: top; padding: var(--cds-pad-xs) var(--cds-pad-sm); border-bottom: 1px solid var(--color-border-line); }
+.cp-table th { font-weight: var(--cds-font-weight-medium); white-space: nowrap; }
+.cp-table td.cp-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cp-table td.cp-wide { min-width: 16em; }
+.cp-table td:first-child { font-weight: var(--cds-font-weight-medium); white-space: nowrap; }
+.cp-na { color: var(--color-fg-muted); }
+.cp-list { margin: 0; padding-left: 1.2em; }
+.cp-list li { margin-bottom: var(--cds-gap-xs); }
+.cp-err { color: var(--color-bad); font-size: var(--cds-font-size-caption); }
+</style>
+
+<div class="cp" lang="pt-BR">
+  <header id="topo">
+    <h1 class="cp-title">APIs de processos: comparação para o RJ</h1>
+    <p class="cp-lead" data-read lang="pt-BR">Para ler os autos de <b data-draw="r-proc" data-source="resumo" data-field="processos_lidos" data-row="0" class="dash-skeleton">—</b> processos de um CPF, a opção mais barata com preço publicado é <b data-draw="r-barato" data-source="resumo" data-field="mais_barato" data-row="0" class="dash-skeleton">—</b>, a <b data-draw="r-custo" data-source="resumo" data-field="custo_barato" data-row="0" class="dash-skeleton">—</b> por análise; a Judit pré-pago sai a <b data-draw="r-judit" data-source="resumo" data-field="custo_judit" data-row="0" class="dash-skeleton">—</b>.</p>
+    <p class="cp-sub">Preços das páginas públicas de cada fornecedor, levantados em 18/12/2026. Nada foi testado com dado real.</p>
+  </header>
+
+  <section class="cp-card" id="tabela" data-embeddable>
+    <h2>Quem cobre o RJ e entrega os autos</h2>
+    <p class="cp-note">Cada linha é uma forma de contratar. "Não informado" quer dizer que a página do fornecedor não diz.</p>
+    <div class="cp-tablewrap">
+      <table class="cp-table" data-source="fornecedores" data-row-key="modalidade">
+        <thead><tr>
+          <th data-field="modalidade">Modalidade</th>
+          <th data-field="tjrj">TJRJ</th>
+          <th data-field="trf2">TRF2/JFRJ</th>
+          <th data-field="trt1">TRT1</th>
+          <th data-field="tre_rj">TRE-RJ</th>
+          <th data-field="autos">Autos na íntegra</th>
+          <th data-field="credencial">Credencial de advogado</th>
+          <th data-field="busca_rs">Busca por CPF</th>
+          <th data-field="autos_rs">Autos por processo</th>
+          <th data-field="entrada">Entrada</th>
+          <th data-field="validade_credito">Validade do crédito</th>
+          <th data-field="nota">Observação</th>
+          <th data-field="fonte">Fonte</th>
+        </tr></thead>
+        <tbody data-draw="tabela"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="cp-grid">
+    <section class="cp-card" id="custo-analise" data-embeddable>
+      <h2>Custo de uma análise, por processos lidos</h2>
+      <p class="cp-note">Busca pelo CPF mais os autos de cada processo. Só entram as modalidades com os dois preços publicados.</p>
+      <div class="cp-chart" data-draw="chart-analise" data-source="custo_analise"></div>
+    </section>
+    <section class="cp-card" id="custo-mensal" data-embeddable>
+      <h2>Custo por mês, por volume de análises</h2>
+      <p class="cp-note">Supondo <span data-draw="m-proc" data-source="premissas" data-field="valor" data-where="premissa=processos_lidos">—</span> processos lidos por CPF. O pós-pago da Judit conta o piso de R$ 1.000/mês citado por terceiros; o pré-pago exige R$ 5.000 adiantados.</p>
+      <div class="cp-chart" data-draw="chart-mensal" data-source="custo_mensal"></div>
+    </section>
+  </div>
+
+  <section class="cp-card" id="perguntas">
+    <h2>O que falta saber antes de contratar</h2>
+    <ul class="cp-list" data-read lang="pt-BR">
+      <li><b>Judit:</b> os R$ 6,00 da busca e os R$ 5,00 dos autos são por CPF e por processo, ou por item ("a cada 1.000")?</li>
+      <li><b>Judit:</b> o crédito pré-pago expira? O plano anual cobra R$ 1.000 mesmo com uso menor? Tem multa?</li>
+      <li><b>Judit:</b> cobre o eproc do TJRJ? A página cita só o PJe, que o TJRJ hoje usa como acervo legado.</li>
+      <li><b>BuscaProcessos:</b> quais peças vêm nos documentos públicos do TJRJ, e a que preço?</li>
+      <li><b>Escavador e Jusbrasil:</b> sem preço público; só entram na conta com proposta.</li>
+      <li><b>Jurídico:</b> os autos completos dependem da credencial de um advogado. Pode ser usada para ler processos de terceiros numa análise de crédito?</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+window.cpFmt = d3.formatLocale({decimal: ',', thousands: '.', grouping: [3], currency: ['R$ ', '']});
+window.cpMoney = window.cpFmt.format('$,.2f');
+window.cpMoney0 = window.cpFmt.format('$,.0f');
+window.cpNum = (v) => (v === null || v === undefined || v === '') ? null : Number(v);
+window.cpPremissa = (rows, nome) => { const r = rows.find((p) => p.premissa === nome); return r ? Number(r.valor) : null; };
+window.cpPriced = (forn) => forn.filter((f) => window.cpNum(f.busca_rs) !== null && window.cpNum(f.autos_rs) !== null);
+
+dash.calc('custo_analise', {
+  title: 'Custo de uma análise por processos lidos',
+  description: 'Busca pelo CPF + autos por processo × processos lidos, para cada modalidade com os dois preços publicados.',
+  inputs: ['fornecedores', 'premissas'],
+  fn: (fornecedores, premissas) => {
+    const max = premissas.find((p) => p.premissa === 'max_processos');
+    const n = max ? Number(max.valor) : 10;
+    const out = [];
+    fornecedores.filter((f) => f.busca_rs !== null && f.autos_rs !== null).forEach((f) => {
+      for (let k = 0; k <= n; k++) out.push({modalidade: f.modalidade, processos: k, custo: Math.round((Number(f.busca_rs) + k * Number(f.autos_rs)) * 100) / 100});
+    });
+    return out;
+  }
+});
+
+dash.calc('custo_mensal', {
+  title: 'Custo mensal por volume de análises',
+  description: 'Maior entre o piso mensal e análises × (busca + processos lidos × autos), para cada modalidade com os dois preços publicados.',
+  inputs: ['fornecedores', 'premissas'],
+  fn: (fornecedores, premissas) => {
+    const get = (k) => { const r = premissas.find((p) => p.premissa === k); return r ? Number(r.valor) : null; };
+    const lidos = get('processos_lidos'), vmin = get('volume_min'), vmax = get('volume_max'), passo = get('volume_passo');
+    const out = [];
+    fornecedores.filter((f) => f.busca_rs !== null && f.autos_rs !== null).forEach((f) => {
+      const unit = Number(f.busca_rs) + lidos * Number(f.autos_rs);
+      const piso = f.piso_mensal_rs === null ? 0 : Number(f.piso_mensal_rs);
+      for (let v = vmin; v <= vmax; v += passo) out.push({modalidade: f.modalidade, analises: v, custo: Math.round(Math.max(piso, v * unit) * 100) / 100});
+    });
+    return out;
+  }
+});
+
+dash.calc('resumo', {
+  title: 'Resumo: mais barato para ler os autos',
+  description: 'No número de processos lidos da premissa, a modalidade de menor custo por análise e o custo da Judit pré-pago.',
+  inputs: ['custo_analise', 'premissas'],
+  fn: (custo_analise, premissas) => {
+    const r = premissas.find((p) => p.premissa === 'processos_lidos');
+    const k = r ? Number(r.valor) : 2;
+    const at = custo_analise.filter((c) => c.processos === k);
+    if (!at.length) return [];
+    const best = at.reduce((a, b) => (b.custo < a.custo ? b : a));
+    const judit = at.find((c) => c.modalidade === 'Judit pré-pago');
+    return [{processos_lidos: k, mais_barato: best.modalidade, custo_barato: best.custo, custo_judit: judit ? judit.custo : null}];
+  }
+});
+</script>
+
+<script>
+const cpResumo = (field, fmt) => (el) => {
+  const r = dash.data('resumo');
+  if (r.status !== 'loading') el.classList.remove('dash-skeleton');
+  if (r.status !== 'ok' || !r.data.length || r.data[0][field] === null) { el.textContent = '—'; return; }
+  el.textContent = fmt(r.data[0][field]);
+};
+dash.draw('r-proc', cpResumo('processos_lidos', (v) => String(v)));
+dash.draw('r-barato', cpResumo('mais_barato', (v) => v));
+dash.draw('r-custo', cpResumo('custo_barato', (v) => window.cpMoney(v)));
+dash.draw('r-judit', cpResumo('custo_judit', (v) => window.cpMoney(v)));
+
+dash.draw('m-proc', (el) => {
+  const p = dash.data('premissas');
+  const v = p.status === 'ok' ? window.cpPremissa(p.data, 'processos_lidos') : null;
+  el.textContent = v === null ? '—' : String(v);
+});
+
+dash.draw('tabela', (tbody) => {
+  const f = dash.data('fornecedores');
+  tbody.replaceChildren();
+  if (f.status !== 'ok') {
+    const tr = document.createElement('tr'); const td = document.createElement('td');
+    td.colSpan = 13; td.textContent = f.status === 'error' ? 'Não foi possível carregar a tabela.' : '—';
+    if (f.status === 'error') td.className = 'cp-err';
+    tr.append(td); tbody.append(tr); return;
+  }
+  const na = (td) => { td.textContent = 'Não informado'; td.classList.add('cp-na'); };
+  f.data.forEach((r) => {
+    const tr = document.createElement('tr');
+    const txt = (v, cls) => { const td = document.createElement('td'); if (cls) td.className = cls; if (v === null || v === undefined || v === '') na(td); else td.textContent = v; tr.append(td); };
+    const money = (v) => { const td = document.createElement('td'); td.className = 'cp-num'; const n = window.cpNum(v); if (n === null) na(td); else td.textContent = window.cpMoney(n); tr.append(td); };
+    txt(r.modalidade); txt(r.tjrj); txt(r.trf2); txt(r.trt1); txt(r.tre_rj); txt(r.autos); txt(r.credencial);
+    money(r.busca_rs); money(r.autos_rs); txt(r.entrada); txt(r.validade_credito); txt(r.nota, 'cp-wide');
+    const td = document.createElement('td');
+    if (typeof r.fonte === 'string' && /^https?:\/\//.test(r.fonte)) { const a = document.createElement('a'); a.href = r.fonte; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'abrir'; td.append(a); }
+    else if (r.fonte) td.textContent = r.fonte; else na(td);
+    tr.append(td);
+    tbody.append(tr);
+  });
+});
+
+window.cpLineChart = (el, src, xKey, xName, yFmt) => {
+  const d = dash.data(src);
+  el.replaceChildren();
+  if (d.status !== 'ok') {
+    const p = document.createElement('p');
+    if (d.status === 'error') { p.className = 'cp-err'; p.textContent = 'Não foi possível calcular este gráfico.'; } else p.textContent = '—';
+    el.append(p); return;
+  }
+  const rows = d.data;
+  if (!rows.length) { const p = document.createElement('p'); p.textContent = 'Nenhuma modalidade com os dois preços publicados.'; el.append(p); return; }
+  const series = d3.groups(rows, (r) => r.modalidade);
+  const width = Math.max(260, el.clientWidth);
+  const height = 300;
+  const svg = d3.select(el).append('svg').attr('width', width).attr('height', height).attr('role', 'img')
+    .attr('aria-label', 'Linhas de custo em reais por ' + xName + ' para ' + series.map((s) => s[0]).join(', '));
+  // measure end labels to size right margin
+  const probe = svg.append('g');
+  let labelW = 0;
+  series.forEach(([name]) => { const t = probe.append('text').attr('class', 'cp-label').text(name); labelW = Math.max(labelW, t.node().getComputedTextLength()); });
+  const yMax = d3.max(rows, (r) => r.custo);
+  const yTicks = d3.scaleLinear().domain([0, yMax]).nice().ticks(5);
+  yTicks.forEach((v) => { const t = probe.append('text').attr('class', 'cp-label').text(yFmt(v)); labelW = Math.max(labelW, 0); t.attr('data-w', t.node().getComputedTextLength()); });
+  const yLabW = d3.max(probe.selectAll('text[data-w]').nodes(), (n) => Number(n.getAttribute('data-w'))) || 40;
+  probe.remove();
+  const showLabels = labelW < width * 0.4;
+  const m = {top: 12, right: (showLabels ? labelW + 12 : 12), bottom: 36, left: yLabW + 12};
+  const x = d3.scaleLinear().domain(d3.extent(rows, (r) => r[xKey])).range([m.left, width - m.right]);
+  const y = d3.scaleLinear().domain([0, yMax]).nice().range([height - m.bottom, m.top]);
+  svg.append('g').attr('class', 'cp-gridline').attr('transform', `translate(${m.left},0)`)
+    .call(d3.axisLeft(y).ticks(5).tickSize(-(width - m.left - m.right)).tickFormat(''));
+  svg.append('g').attr('transform', `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(yFmt));
+  const xTickCount = Math.max(2, Math.min(10, Math.floor((width - m.left - m.right) / 50)));
+  svg.append('g').attr('transform', `translate(0,${height - m.bottom})`).call(d3.axisBottom(x).ticks(xTickCount).tickFormat(d3.format('d')));
+  svg.append('text').attr('class', 'cp-label').attr('x', (m.left + width - m.right) / 2).attr('y', height - 4).attr('text-anchor', 'middle').style('fill', 'var(--cds-text-secondary)').text(xName);
+  const line = d3.line().x((r) => x(r[xKey])).y((r) => y(r.custo));
+  const color = (i) => dash.colors[i % dash.colors.length];
+  series.forEach(([name, pts], i) => {
+    svg.append('path').attr('d', line(pts)).attr('fill', 'none').style('stroke', color(i)).attr('stroke-width', 2);
+    if (showLabels) {
+      const last = pts[pts.length - 1];
+      svg.append('text').attr('class', 'cp-label').attr('x', x(last[xKey]) + 6).attr('y', y(last.custo)).attr('dy', '0.35em').style('fill', color(i)).text(name);
+    }
+  });
+  if (!showLabels) {
+    const leg = document.createElement('div'); leg.className = 'cp-note';
+    series.forEach(([name], i) => { const s = document.createElement('span'); s.style.color = color(i); s.textContent = '● ' + name + '  '; leg.append(s); });
+    el.append(leg);
+  }
+  const tip = document.createElement('div'); tip.className = 'cp-tip'; tip.hidden = true; el.append(tip);
+  const xs = Array.from(new Set(rows.map((r) => r[xKey]))).sort((a, b) => a - b);
+  const guide = svg.append('line').style('stroke', 'var(--cds-chart-reference)').attr('y1', m.top).attr('y2', height - m.bottom).attr('opacity', 0);
+  svg.append('rect').attr('x', m.left).attr('y', m.top).attr('width', width - m.left - m.right).attr('height', height - m.top - m.bottom).attr('fill', 'transparent')
+    .on('pointermove', (ev) => {
+      const [px] = d3.pointer(ev);
+      const xv = xs[d3.minIndex(xs, (v) => Math.abs(x(v) - px))];
+      guide.attr('x1', x(xv)).attr('x2', x(xv)).attr('opacity', 1);
+      tip.replaceChildren();
+      const h = document.createElement('div'); h.className = 'cp-tip-h'; h.textContent = xName + ': ' + xv; tip.append(h);
+      series.forEach(([name, pts], i) => { const p = pts.find((q) => q[xKey] === xv); if (!p) return; const row = document.createElement('div'); const sw = document.createElement('span'); sw.style.color = color(i); sw.textContent = '● '; row.append(sw, document.createTextNode(name + ': ' + window.cpMoney(p.custo))); tip.append(row); });
+      tip.hidden = false;
+      const tw = tip.offsetWidth;
+      tip.style.left = Math.max(0, Math.min(width - tw, x(xv) + 10)) + 'px';
+      tip.style.top = (m.top) + 'px';
+    })
+    .on('pointerleave', () => { tip.hidden = true; guide.attr('opacity', 0); });
+};
+
+dash.draw('chart-analise', (el) => window.cpLineChart(el, 'custo_analise', 'processos', 'processos lidos', (v) => window.cpMoney0(v)));
+dash.draw('chart-mensal', (el) => window.cpLineChart(el, 'custo_mensal', 'analises', 'análises por mês', (v) => window.cpMoney0(v)));
+</script>

@@ -1,0 +1,27 @@
+[
+ {
+  "premissa": "processos_lidos",
+  "valor": 2,
+  "descricao": "Processos com autos lidos por CPF analisado, na simulação mensal"
+ },
+ {
+  "premissa": "max_processos",
+  "valor": 10,
+  "descricao": "Maior número de processos lidos no gráfico de custo por análise"
+ },
+ {
+  "premissa": "volume_min",
+  "valor": 10,
+  "descricao": "Menor volume mensal simulado (análises)"
+ },
+ {
+  "premissa": "volume_max",
+  "valor": 150,
+  "descricao": "Maior volume mensal simulado (análises)"
+ },
+ {
+  "premissa": "volume_passo",
+  "valor": 10,
+  "descricao": "Intervalo entre os volumes simulados"
+ }
+]
