@@ -1,0 +1,45 @@
+'use strict'
+// Emite UMA certidão real pela Infosimples para conferir a integração.
+// Use só com os dados de quem autorizou (ex.: os seus). Gasta cerca de R$ 0,24.
+// Os dados digitados não são gravados; o comprovante vai para dados/ (só o dono lê).
+const fs = require('node:fs')
+const path = require('node:path')
+const readline = require('node:readline/promises')
+const arquivoEnv = path.join(__dirname, '..', '.env')
+if (fs.existsSync(arquivoEnv)) process.loadEnvFile(arquivoEnv)
+const { normalizarCpf } = require('../src/cpf')
+const { validarResposta } = require('../src/fornecedores/contrato')
+const infosimples = require('../src/fornecedores/infosimples-pf')
+
+;(async () => {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+  const ok = (await rl.question('Esta pessoa autorizou a consulta da própria certidão? (s/n) ')).trim().toLowerCase()
+  if (ok !== 's') { console.log('Cancelado.'); return rl.close() }
+  const nome = (await rl.question('Nome completo: ')).trim()
+  const nascimento = (await rl.question('Data de nascimento (AAAA-MM-DD): ')).trim()
+  const cpf = normalizarCpf(await rl.question('CPF: '))
+  const nomeMae = (await rl.question('Nome da mãe (Enter para pular): ')).trim() || undefined
+  rl.close()
+  if (!cpf || !/^\d{4}-\d{2}-\d{2}$/.test(nascimento) || !nome) { console.log('Dados inválidos.'); process.exitCode = 1; return }
+
+  const limite = Number(process.env.TEMPO_LIMITE_MS_CRIMINAL || 90000)
+  const fonte = infosimples.criar({ env: process.env })
+  console.log('Emitindo... (pode levar até', limite / 1000, 's)')
+  const inicio = Date.now()
+  try {
+    const r = await fonte.consultar({ cpf, nome, nascimento, nomeMae, signal: AbortSignal.timeout(limite) })
+    const { dados, documentos, custoCentavos } = validarResposta('criminal', r, 5 * 1024 * 1024)
+    console.log(`\nResultado: ${dados.resultado}  (${((Date.now() - inicio) / 1000).toFixed(1)} s, custo ${custoCentavos ?? '?'} centavos)`)
+    console.log(`Emitida em ${dados.emitidaEm}, válida até ${dados.validaAte ?? '?'}, código ${dados.codigoValidacao ?? '?'}`)
+    for (const d of documentos) {
+      const destino = path.join(__dirname, '..', 'dados', `teste-${d.nome}`)
+      fs.mkdirSync(path.dirname(destino), { recursive: true, mode: 0o700 })
+      fs.writeFileSync(destino, d.conteudo, { mode: 0o600 })
+      console.log('Comprovante salvo em', destino)
+    }
+    if (!documentos.length) console.log('Sem comprovante baixado.')
+  } catch (e) {
+    console.log(`\nFalhou: ${e.codigo || e.message}${e.custoCentavos != null ? ` (cobrado: ${e.custoCentavos} centavos)` : ''}`)
+    process.exitCode = 1
+  }
+})()
