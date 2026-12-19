@@ -151,3 +151,14 @@ Só documentação pública dos fornecedores; nada testado.
 ### Recomendação
 
 Começar pelo **BuscaProcessos**. A entrada é muito mais barata, a página cita os três sistemas do TJRJ e os R$ 50 grátis permitem testar sem gasto, com um CPF autorizado, se os documentos do TJRJ eproc vêm de fato. A Judit fica como opção se o volume justificar ~R$ 1.000/mês e se ela confirmar o eproc do TJRJ.
+
+## Jusbrasil Soluções, ex-Digesto (levantado em 18/12/2026)
+
+Os sites da Jusbrasil (solucoes.jusbrasil.com.br, jusbrasil.com.br/planos e a página no Reclame Aqui) recusaram leitura automática (HTTP 403). O que segue vem de resultados de busca e de terceiros, sem leitura direta da documentação.
+
+- **API** ([conteudo.jusbrasil.com.br/api](https://conteudo.jusbrasil.com.br/api)): consulta por CPF, CNPJ, nome ou número do processo. Um agregador cita módulos de consulta, monitoramento, distribuição, **autos**, diários oficiais e background check. Cobertura do RJ, credencial de advogado e segredo de justiça: não informados.
+- **Preço da API: não público.** A página de [Background Check](https://conteudo.jusbrasil.com.br/lp-uso-profissional) diz que o plano com API tem preço sob consulta. Terceiros: [ENWP](https://enwp.com.br/blog/jusbrasil-api) diz "a partir de R$ 1.000/mês + cobrança por chamada"; [TrackJud](https://trackjud.com.br/en/blog/best-brazilian-court-data-apis) diz "Contact sales only (enterprise)".
+- **Plataforma web, sem API** ([planos](https://solucoes.jusbrasil.com.br/planos-e-precos)): Starter R$ 624,90/mês e Standard R$ 1.979,90/mês. Consulta processual avulsa no app: R$ 12,90.
+- Validade de créditos, fidelidade e teste grátis: não informados.
+
+Conclusão: para a API, a Jusbrasil fica na mesma faixa de entrada da Judit (≈ R$ 1.000/mês, segundo terceiros), mas sem nenhum preço unitário publicado. Só entra na comparação com uma proposta formal.
