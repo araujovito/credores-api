@@ -52,9 +52,28 @@ O serviço cuida do resto: tempo limite (`signal`), validação da resposta, cif
 | cadastro | `serpro` | **Pronto.** Escrito a partir da documentação oficial da Consulta CPF v3 e testado contra servidor que reproduz as respostas, os códigos de erro e os CPFs de teste dela. O endpoint real foi chamado e respondeu, mas pediu credencial. Falta a credencial. |
 | judicial | `escavador` | **Pronto.** Escrito a partir da documentação oficial da API v2 (`/api/v2/envolvido/processos`), com paginação por cursor e custo pelo cabeçalho `Creditos-Utilizados`. Falta o token. |
 | financeiro | — | Sem módulo: a Serasa entrega o layout da API pelo representante comercial ou pela central (11) 3003-7372, segundo o [portal de integração](https://www.serasaexperian.com.br/portal-integracao/). Também há intermediários, como TecnoSpeed e Asaas. |
-| criminal | — | Sem módulo. Opções verificadas em 18/12/2026 estão na seção abaixo. |
+| criminal | `infosimples-pf` | **Pronto e com conta criada.** Escrito a partir da documentação da Infosimples, vista logado, e testado contra servidor que reproduz as respostas dela. |
 
-### Certidão criminal: opções verificadas
+### Infosimples (criminal)
+
+- **Chamada:** `POST https://api.infosimples.com/api/v2/consultas/antecedentes-criminais/pf/emit`, formulário com `token`, `nome`, `birthdate` (obrigatórios), `cpf`, `nome_mae` e `timeout` (em segundos, enviado como o nosso limite menos 5).
+- **Resultado:**
+  - `conseguiu_emitir_certidao_negativa = true` vira `nada_consta`, com código de validação, emissão e validade;
+  - `false`, ou o código 620 ("entre em contato com um posto de atendimento"), vira **`nao_emitida`**, nunca `consta`. A própria fonte avisa que o não fornecimento do atestado não implica pendência criminal. Sai o alerta `certidao_nao_emitida`.
+- **Comprovante:** `site_receipt` (PDF ou HTML) é baixado e guardado como documento. Se falhar, a certidão é mantida e sai o alerta `comprovante_ausente`.
+- **Erros:**
+  - 601/603: `credencial_recusada`;
+  - 605: `tempo_esgotado`;
+  - 606/607/608: `dados_recusados_pela_fonte`;
+  - 611: `dados_incompletos_na_fonte`;
+  - 612: `sem_resultado`;
+  - 619: `dados_alterados_na_fonte`;
+  - 622: `consulta_repetida`;
+  - captcha, sobrecarga e indisponibilidade: `fonte_indisponivel`.
+- **Cobrança, segundo a documentação:** são cobrados 200, 606, 607, 608, 611, 612, 619 e 620. O preço vem em `header.price` e vai para as métricas, inclusive nos erros cobrados. Esta API tem adicional de R$ 0,04 por chamada; o exemplo da documentação mostra R$ 0,24.
+- **Tempo:** a emissão pode passar de 30 s. Use `TEMPO_LIMITE_MS_CRIMINAL=90000`.
+
+### Certidão criminal: outras opções verificadas
 
 - **API oficial da PF** ([Conecta gov.br](https://www.gov.br/conecta/catalogo/apis/antecedentes-criminais)): o acesso é só para "órgão Público Federal e Estadual". Ela devolve número do requerimento e mensagem ("Nada consta" ou comparecimento a uma unidade da PF). Pelo próprio catálogo, não emite certidão "consta", por causa dos homônimos.
 - **Infosimples** ([página do produto](https://infosimples.com/consultas/antecedentes-criminais-pf-emit/)): emite a certidão da PF a partir do portal público. Parâmetros: nome, nascimento, CPF, nome da mãe, nome do pai e UF de nascimento. Retorno: código, número, emissão, validade e se conseguiu emitir negativa. A documentação da API só abre com conta, então o módulo fica para depois do cadastro.

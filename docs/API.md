@@ -88,13 +88,15 @@ Resposta `201`:
 }
 ```
 
-`situacao` por fonte: `ok`, `falha` (com `erro`: `tempo_esgotado`, `indisponivel`, `sem_resultado`, `sem_saldo`, `credencial_recusada`, `limite_fornecedor`, `resposta_invalida`, `documento_invalido`, `falha_rede`, `http_<n>`, `erro_fornecedor`; do Serpro: `cpf_inexistente`, `nascimento_divergente`, `nascimento_obrigatorio`, `titular_menor_de_idade`, `dados_recusados_pela_fonte`) ou `sem_integracao` (fonte sem fornecedor aprovado: nada foi consultado).
+`situacao` por fonte: `ok`, `falha` (com `erro`: `tempo_esgotado`, `indisponivel`, `sem_resultado`, `sem_saldo`, `credencial_recusada`, `limite_fornecedor`, `resposta_invalida`, `documento_invalido`, `falha_rede`, `http_<n>`, `erro_fornecedor`; do Serpro: `cpf_inexistente`, `nascimento_divergente`, `nascimento_obrigatorio`, `titular_menor_de_idade`, `dados_recusados_pela_fonte`; da Infosimples: `dados_incompletos_na_fonte`, `dados_alterados_na_fonte`, `consulta_repetida`, `fonte_indisponivel`) ou `sem_integracao` (fonte sem fornecedor aprovado: nada foi consultado).
 
 Valores sempre em **centavos** (inteiros). Datas `AAAA-MM-DD`; instantes em ISO 8601 UTC.
 
 Processos podem trazer `identificadoPor` (`cpf` ou `nome`). Os ligados ao titular só pelo nome saem com `revisarIdentidade: true`.
 
-Códigos de alerta: `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`.
+Códigos de alerta: `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`, `certidao_nao_emitida`, `comprovante_ausente`.
+
+Na fonte criminal, `dados.resultado` pode ser `nada_consta`, `consta` ou `nao_emitida`. `nao_emitida` significa só que a certidão não saiu online, não que exista registro.
 
 ## 3. Obter documentos
 
