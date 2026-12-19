@@ -55,3 +55,16 @@ Converter créditos em reais só vale se os créditos do plano não cobrirem o m
 - **O piso de custo próprio é de R$ 100/mês só na Infosimples**, por causa do consumo mínimo. Somando Serpro, Escavador e Serasa, que não têm preço público, o total pode passar da mensalidade da Jusfy em volumes de 30 a 50 análises. Sem as cotações, não dá para afirmar para que lado a conta pende.
 - **Dá para testar sem gastar.** Os R$ 100 grátis da Infosimples permitem ligar a certidão criminal e medir o custo real por consulta durante 30 dias. Para isso, alguém autorizado precisa criar a conta.
 - **Cotação gratuita.** Pedir preço a Serpro, Escavador e Serasa não custa nada. Com os números, `npm run custos precos.json` faz a comparação mês a mês (modelo em `docs/precos.modelo.json`).
+
+## Processos por CPF: alternativas à Jusfy (levantado em 18/12/2026)
+
+Referência: na Jusfy, 1 crédito por consulta (≈ R$ 3,78 no Black, R$ 5,85 no Ultimate, R$ 15,40 no Core). Os preços abaixo vêm das páginas dos próprios fornecedores e não foram testados.
+
+| Fornecedor | Abrangência | Preço por CPF | Mínimo | Teste grátis |
+|---|---|---|---|---|
+| [BuscaProcessos](https://buscaprocessos.app.br/api-cpf-cnpj) | nacional (TJs, TRTs, TRFs, superiores; lista não publicada) | R$ 2,00 (até 200 processos); R$ 0,25 por tribunal filtrado | recarga mínima de R$ 150, sem mensalidade | R$ 50 |
+| [Vigilant/TrackJud](https://trackjud.com.br/en/pricing) | estaduais e federais em parte do país; sem trabalhistas nem superiores | R$ 0,07 a 0,10 por tribunal (até 10 processos) | pacote de R$ 20 | 5 créditos |
+| Infosimples (conta que já existe) | um tribunal por chamada: TJRJ eproc, TJSC, TJMG, TJPR, TRF1/2/3/5/6 | ≈ R$ 0,26 por tribunal | o mínimo de R$ 100 já é pago | — |
+| [Escavador](https://suporte-api.escavador.com/hc/pt-br/articles/49180507067163) | nacional | ≈ R$ 4,50 (exemplo do próprio suporte) | não informado | — |
+| JUDIT | nacional | R$ 0,07 a 6,00 | R$ 1.000/mês | não |
+| DataJud (CNJ) | nacional, grátis | não busca por CPF | — | — |
