@@ -11,7 +11,7 @@ function exigirUrlSegura(url, nomeVariavel) {
   return u
 }
 
-async function requisitar(url, { metodo = 'GET', cabecalhos = {}, corpo, idempotencia, signal, aceitar = [], corpoBruto } = {}) {
+async function requisitar(url, { metodo = 'GET', cabecalhos = {}, corpo, idempotencia, signal, aceitar = [], corpoBruto, seguirRedirecionamento = false } = {}) {
   let resposta
   try {
     resposta = await fetch(url, {
@@ -24,7 +24,8 @@ async function requisitar(url, { metodo = 'GET', cabecalhos = {}, corpo, idempot
       },
       body: corpoBruto ?? (corpo !== undefined ? JSON.stringify(corpo) : undefined),
       signal,
-      redirect: 'error',
+      // Por padrão não segue redirecionamento (credenciais não vazam para outro host).
+      redirect: seguirRedirecionamento ? 'follow' : 'error',
     })
   } catch (e) {
     throw new ErroFonte(signal?.aborted ? 'tempo_esgotado' : 'falha_rede')
@@ -48,6 +49,8 @@ async function requisitarJson(url, opcoes) {
 
 async function requisitarBinario(url, opcoes, limiteBytes) {
   const r = await requisitar(url, { ...opcoes, cabecalhos: { accept: '*/*', ...(opcoes?.cabecalhos || {}) } })
+  const tamanho = Number(r.headers.get('content-length'))
+  if (tamanho > limiteBytes) throw new ErroFonte('documento_invalido')
   const bytes = Buffer.from(await r.arrayBuffer())
   if (bytes.length > limiteBytes) throw new ErroFonte('documento_invalido')
   return { tipo: (r.headers.get('content-type') || '').split(';')[0].trim(), conteudo: bytes }

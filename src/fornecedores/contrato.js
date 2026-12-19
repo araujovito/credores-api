@@ -14,7 +14,8 @@
 //
 // dados, conforme a fonte:
 //   cadastro:   { nome, nascimento: 'AAAA-MM-DD', situacao }
-//   criminal:   { resultado: 'nada_consta' | 'consta', abrangencia, emitidaEm: 'AAAA-MM-DD', codigoValidacao? }
+//   criminal:   { resultado: 'nada_consta' | 'consta' | 'nao_emitida', abrangencia, emitidaEm: 'AAAA-MM-DD', codigoValidacao?, validaAte? }
+//               nao_emitida: a fonte não emitiu a certidão online; NÃO significa que há registro.
 //   financeiro: { registros: [{ id, credor, data: 'AAAA-MM-DD', valorCentavos: inteiro | null }] }
 //   judicial:   { completo: boolean, processos: [{ numeroCnj, polo, classe, situacao, parteNome }] }
 //               completo=false quando nem todas as páginas foram percorridas.
@@ -33,7 +34,8 @@ const opcional = (v, f) => v === undefined || v === null || f(v)
 
 const VALIDADORES = {
   cadastro: d => texto(d.nome) && data(d.nascimento) && texto(d.situacao),
-  criminal: d => ['nada_consta', 'consta'].includes(d.resultado) && texto(d.abrangencia) && data(d.emitidaEm) && opcional(d.codigoValidacao, texto),
+  criminal: d => ['nada_consta', 'consta', 'nao_emitida'].includes(d.resultado) && texto(d.abrangencia) && data(d.emitidaEm) &&
+    opcional(d.codigoValidacao, texto) && opcional(d.validaAte, data),
   financeiro: d => Array.isArray(d.registros) && d.registros.length <= 1000 && d.registros.every(r =>
     opcional(r.id, texto) && texto(r.credor) && data(r.data) &&
     (r.valorCentavos === null || (Number.isSafeInteger(r.valorCentavos) && r.valorCentavos >= 0))),

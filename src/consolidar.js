@@ -69,6 +69,12 @@ function consolidar(fontes, nomeAutorizado) {
     if (vistos.size) alerta('judicial', 'processo_nao_e_condenacao', 'Participação em processo não comprova condenação nem dívida.')
   }
 
+  if (fontes.criminal?.situacao === 'ok' && fontes.criminal.dados.resultado === 'nao_emitida') {
+    alerta('criminal', 'certidao_nao_emitida', 'A certidão não foi emitida online. Isso não indica registro criminal: a fonte pede atendimento presencial (ex.: homônimos).')
+  }
+  if (fontes.criminal?.situacao === 'ok' && fontes.criminal.documentos?.length === 0) {
+    alerta('criminal', 'comprovante_ausente', 'O comprovante da certidão não pôde ser obtido: conferir pelo código de validação.')
+  }
   if (fontes.criminal?.situacao === 'ok' && fontes.criminal.dados.resultado === 'consta') {
     alerta('criminal', 'certidao_positiva', 'Certidão com registro: ler o documento integral antes de qualquer conclusão.')
   }

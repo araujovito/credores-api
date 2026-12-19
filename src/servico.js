@@ -145,7 +145,7 @@ function criarServico({ db, config, fornecedores }) {
     const controle = new AbortController()
     let temporizador
     const limite = new Promise((_, falhar) => {
-      temporizador = setTimeout(() => { controle.abort(); falhar(new ErroFonte('tempo_esgotado')) }, config.tempoLimiteMs)
+      temporizador = setTimeout(() => { controle.abort(); falhar(new ErroFonte('tempo_esgotado')) }, config.tempoLimitePorFonte?.[fonte] ?? config.tempoLimiteMs)
     })
     let resultado
     try {
@@ -155,6 +155,7 @@ function criarServico({ db, config, fornecedores }) {
     } catch (e) {
       // Só o código do erro: mensagens de fornecedor podem conter dado pessoal.
       resultado = { situacao: 'falha', erro: controle.signal.aborted ? 'tempo_esgotado' : e instanceof ErroFonte ? e.codigo : 'erro_fornecedor' }
+      if (Number.isSafeInteger(e?.custoCentavos)) resultado.custoCentavos = e.custoCentavos
     } finally {
       clearTimeout(temporizador)
     }
