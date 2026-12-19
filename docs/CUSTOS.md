@@ -26,6 +26,18 @@ Na Jusfy, 30 análises custam cerca de 150 créditos e 50 análises, cerca de 25
 | Escavador API v2 | judicial | Preço só no painel, para quem tem conta. A API informa o custo real de cada chamada (`Creditos-Utilizados`), e esta API registra esse valor nas métricas. |
 | Serasa | financeiro | Preço só pelo comercial. |
 
+## Custo real medido (18/12/2026, Infosimples)
+
+Uma análise completa com cadastro (Receita/CPF), certidão criminal (PF) e dívidas (PGFN + CNDT) custou **R$ 1,10** e levou 19 s:
+
+| Fonte | Custo por consulta |
+|---|---|
+| cadastro (Receita/CPF) | R$ 0,26 |
+| criminal (PF) | R$ 0,26 |
+| dívidas (PGFN R$ 0,32 + CNDT R$ 0,26) | R$ 0,58 |
+
+Em volume: 30 análises custam cerca de R$ 33 e 50 análises, cerca de R$ 55. Como a **franquia mínima da Infosimples é R$ 100/mês** (consumo, não taxa), até cerca de 90 análises por mês o custo efetivo fica em R$ 100. Ainda faltam processos (Escavador, preço não público) e negativações (Serasa; não existe na Infosimples).
+
 ## O que dá para concluir agora
 
 - **O piso de custo próprio é de R$ 100/mês só na Infosimples**, por causa do consumo mínimo. Somando Serpro, Escavador e Serasa, que não têm preço público, o total pode passar da mensalidade da Jusfy em volumes de 30 a 50 análises. Sem as cotações, não dá para afirmar para que lado a conta pende.

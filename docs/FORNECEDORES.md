@@ -49,10 +49,19 @@ O serviço cuida do resto: tempo limite (`signal`), validação da resposta, cif
 
 | Fonte | Módulo | Situação |
 |---|---|---|
-| cadastro | `serpro` | **Pronto.** Escrito a partir da documentação oficial da Consulta CPF v3 e testado contra servidor que reproduz as respostas, os códigos de erro e os CPFs de teste dela. O endpoint real foi chamado e respondeu, mas pediu credencial. Falta a credencial. |
+| cadastro | `infosimples-receita-cpf` | **Em uso, testado com dado real** em 18/12/2026: situação, nome, inscrição, óbito e comprovante. R$ 0,26 por consulta. Exige nascimento. Não precisa de contrato com o Serpro. |
+| dividas | `infosimples-dividas` | **Em uso, testado com dado real.** Consulta em paralelo a PGFN (dívida ativa da União e do FGTS) e a CNDT do TST (devedores trabalhistas, nacional), com certidão em PDF. R$ 0,58 por consulta (0,32 + 0,26). |
+| cadastro (alternativa) | `serpro` | **Pronto.** Escrito a partir da documentação oficial da Consulta CPF v3 e testado contra servidor que reproduz as respostas, os códigos de erro e os CPFs de teste dela. O endpoint real foi chamado e respondeu, mas pediu credencial. Falta a credencial. |
 | judicial | `escavador` | **Pronto.** Escrito a partir da documentação oficial da API v2 (`/api/v2/envolvido/processos`), com paginação por cursor e custo pelo cabeçalho `Creditos-Utilizados`. Falta o token. |
-| financeiro | — | Sem módulo: a Serasa entrega o layout da API pelo representante comercial ou pela central (11) 3003-7372, segundo o [portal de integração](https://www.serasaexperian.com.br/portal-integracao/). Também há intermediários, como TecnoSpeed e Asaas. |
+| financeiro | — | Sem módulo. A Infosimples **não tem** Serasa, SPC nem Boa Vista: conferido no catálogo público de 852 APIs. Protesto só aparece o da dívida ativa de MG. Negativação em birô de crédito particular continua dependendo da Jusfy ou de contrato com a Serasa.  a Serasa entrega o layout da API pelo representante comercial ou pela central (11) 3003-7372, segundo o [portal de integração](https://www.serasaexperian.com.br/portal-integracao/). Também há intermediários, como TecnoSpeed e Asaas. |
 | criminal | `infosimples-pf` | **Funcionando na fonte real.** Em 18/12/2026 emitiu uma certidão da PF de verdade, com a autorização do titular: nada consta, PDF oficial com QR Code, 3 s, R$ 0,26. |
+
+### Infosimples: catálogo e o que foi testado
+
+- O catálogo público está em `https://infosimples.com/consultas/apis.json`: 852 APIs, com parâmetros, campos e adicional de preço. Foi a partir dele que estas fontes foram escolhidas.
+- Base comum em `src/fornecedores/infosimples.js`: código no corpo da resposta, custo de `header.price`, comprovante de `site_receipt`. O timeout enviado nunca fica abaixo de 15 s, porque abaixo disso a API responde 604.
+- Para processos **não** há na Infosimples uma busca nacional por CPF. As APIs de tribunal exigem filtros: o TJRJ pede comarca e período, e o TRF2 respondeu "peça restrita". A busca por CPF em todos os tribunais continua sendo o Escavador.
+- A **PGFN demora até cerca de 20 s** e devolve 612 ("nenhum devedor"), que **é cobrado e significa não consta**. Use `TEMPO_LIMITE_MS_DIVIDAS=60000`.
 
 ### Infosimples (criminal)
 

@@ -21,7 +21,7 @@ Este documento lista as decisões que o sistema **não toma sozinho** e mostra o
 ## Decisões em aberto
 
 1. **Base legal e finalidade** de cada consulta, principalmente a criminal. O sistema guarda o texto da finalidade de cada termo, mas não o avalia.
-2. **Modelo do termo de autorização:** o que ele precisa conter para cobrir cada fonte (`cadastro`, `criminal`, `financeiro`, `judicial`) e por quanto tempo vale. O sistema não traz modelo de termo.
+2. **Modelo do termo de autorização:** o que ele precisa conter para cobrir cada fonte (`cadastro`, `criminal`, `financeiro`, `judicial`, `dividas`, esta última para dívida ativa da União/FGTS e débitos trabalhistas) e por quanto tempo vale. O sistema não traz modelo de termo.
 3. **Prazos de retenção** (arquivo `.env`):
    - `RETENCAO_ANALISE_DIAS=30`: resultados e documentos obtidos;
    - `RETENCAO_AUTORIZACAO_DIAS=1825`: termo e registro da autorização, contados do fim da validade ou da revogação;

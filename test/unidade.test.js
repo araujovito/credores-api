@@ -39,7 +39,7 @@ test('config: simulado é recusado em produção e chaves são obrigatórias', (
   assert.throws(() => carregarConfig({ ...base, FONTE_CADASTRO: 'simulado' }), /só é aceito com MODO=demonstracao/)
   assert.throws(() => carregarConfig({ ...base, CHAVE_CIFRA: '' }), /CHAVE_CIFRA/)
   assert.throws(() => carregarConfig({ ...base, FONTE_JUDICIAL: '../x' }), /não encontrado/)
-  assert.deepEqual(Object.values(carregarConfig(base).fontes), ['desativada', 'desativada', 'desativada', 'desativada'])
+  assert.deepEqual(Object.values(carregarConfig(base).fontes), ['desativada', 'desativada', 'desativada', 'desativada', 'desativada'])
 })
 
 test('contrato: resposta fora do formato vira falha da fonte', () => {

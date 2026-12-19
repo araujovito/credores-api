@@ -37,7 +37,7 @@ Nenhuma consulta é feita sem uma autorização válida cujo escopo cubra as fon
   "nomeMae": "Obrigatório para a certidão criminal (como no documento)",
   "ufNascimento": "RJ",
   "finalidade": "Texto da finalidade, igual ao do termo",
-  "escopos": ["cadastro", "criminal", "financeiro", "judicial"],
+  "escopos": ["cadastro", "criminal", "financeiro", "judicial", "dividas"],
   "concedidaEm": "2026-12-18",
   "validaAte": "2027-03-18",
   "termo": { "tipo": "application/pdf", "base64": "<termo assinado>" }
@@ -89,13 +89,22 @@ Resposta `201`:
 }
 ```
 
-`situacao` por fonte: `ok`, `falha` (com `erro`: `tempo_esgotado`, `indisponivel`, `sem_resultado`, `sem_saldo`, `credencial_recusada`, `limite_fornecedor`, `resposta_invalida`, `documento_invalido`, `falha_rede`, `http_<n>`, `erro_fornecedor`; do Serpro: `cpf_inexistente`, `nascimento_divergente`, `nascimento_obrigatorio`, `titular_menor_de_idade`, `dados_recusados_pela_fonte`; da Infosimples: `nome_mae_obrigatorio`, `dados_incompletos_na_fonte`, `dados_alterados_na_fonte`, `consulta_repetida`, `fonte_indisponivel`) ou `sem_integracao` (fonte sem fornecedor aprovado: nada foi consultado).
+`situacao` por fonte: `ok`, `falha` (com `erro`: `tempo_esgotado`, `indisponivel`, `sem_resultado`, `sem_saldo`, `credencial_recusada`, `limite_fornecedor`, `resposta_invalida`, `documento_invalido`, `falha_rede`, `http_<n>`, `erro_fornecedor`; do Serpro: `cpf_inexistente`, `nascimento_divergente`, `nascimento_obrigatorio`, `titular_menor_de_idade`, `dados_recusados_pela_fonte`; da Infosimples: `nome_mae_obrigatorio`, `erro_de_integracao`, `fonte_recusou_consulta`, `fontes_indisponiveis`, `dados_incompletos_na_fonte`, `dados_alterados_na_fonte`, `consulta_repetida`, `fonte_indisponivel`) ou `sem_integracao` (fonte sem fornecedor aprovado: nada foi consultado).
 
 Valores sempre em **centavos** (inteiros). Datas `AAAA-MM-DD`; instantes em ISO 8601 UTC.
 
+Fonte `dividas`, com duas partes independentes. Se uma falhar, a outra vale e sai o alerta `consulta_parcial`:
+
+```json
+"dividas": { "situacao": "ok", "dados": {
+  "pgfn":        { "situacao": "ok", "consta": true, "totalCentavos": 523410, "tributarioCentavos": 523410, "naoTributarioCentavos": 0, "naturezas": ["IRPF"] },
+  "trabalhista": { "situacao": "ok", "consta": false, "totalProcessos": 0, "processos": [], "certidao": "…", "validaAte": "2027-06-16" }
+} }
+```
+
 Processos podem trazer `identificadoPor` (`cpf` ou `nome`). Os ligados ao titular só pelo nome saem com `revisarIdentidade: true`.
 
-Códigos de alerta: `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`, `certidao_nao_emitida`, `comprovante_ausente`.
+Códigos de alerta: `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`, `certidao_nao_emitida`, `comprovante_ausente`, `titular_falecido`, `divida_ativa_uniao`, `debito_trabalhista`, `consulta_parcial`.
 
 Na fonte criminal, `dados.resultado` pode ser `nada_consta`, `consta` ou `nao_emitida`. `nao_emitida` significa só que a certidão não saiu online, não que exista registro.
 
