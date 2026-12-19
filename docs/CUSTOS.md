@@ -96,4 +96,58 @@ Preços na faixa de entrada (no pacote de R$ 100 mil ou na faixa de R$ 35 mil/m�
 
 **Estimativa**, se as leituras 1 e 2 estiverem certas: cerca de R$ 6 por CPF para achar os processos nos tribunais, mais R$ 5 por processo cujos autos forem baixados. A Jusfy custa de R$ 3,78 a R$ 15,40 por busca e não entrega os autos.
 
-**Conclusão provisória:** a Judit só compensa com volume para gastar ao menos R$ 1 mil por mês, ou adiantando R$ 5 mil. Para poucas análises, o BuscaProcessos entra mais barato (R$ 2,00 por CPF, recarga mínima de R$ 150, R$ 50 grátis). Mas ele não informa se entrega os autos e não acessa segredo de justiça.
+**Conclusão provisória:** ver a seção "Judit × BuscaProcessos" abaixo.
+
+## Judit × BuscaProcessos: autos na íntegra no RJ (levantado em 18/12/2026)
+
+Só documentação pública dos fornecedores; nada testado.
+
+### Como cada um entrega os autos
+
+**Judit** ([consulta](https://docs.judit.io/requests/requests.md), [download](https://docs.judit.io/api-reference/endpoint/attachments/attachment-access.md), [PDF consolidado](https://docs.judit.io/api-reference/endpoint/attachments/attachment-consolidated.md)):
+- Consulta por CNJ com `with_attachments: true`: "a Judit fará o download dos arquivos do processo, até 1.000 anexos por requisição". A resposta lista cada peça (exemplo da doc: "Petição (Outras)", pdf).
+- Rota de PDF único "com todos os anexos já capturados", em ordem de data. Arquivos no formato do tribunal (PDF, HTML, imagem etc.). Download só até 30 dias depois da consulta.
+- Sem credencial: só o que é público. Com o [Cofre de Credenciais](https://docs.judit.io/essentials/cofre-de-credenciais.md) (login/senha do portal ou certificado A1; A3 não), lê o que o advogado vê no portal. "Se o advogado não estiver habilitado no processo, o retorno continuará limitado aos dados públicos." Segredo de justiça só com credencial que tenha acesso.
+- A doc **não lista** quais tribunais entregam anexos.
+
+**BuscaProcessos** ([documentos públicos](https://docs.buscaprocessos.app.br/docs/documentos-publicos), [certificados](https://docs.buscaprocessos.app.br/docs/certificados)):
+- Documentos públicos por CNJ: lista e baixa arquivos. "A disponibilidade depende do que a fonte publica"; "uma lista vazia (...) não comprova a inexistência de documentos na origem". Tipos de peça, tribunais e preço não publicados (preço só no painel).
+- Autos restritos com e-CPF/e-CNPJ **A1** do advogado, **em piloto**: lê "somente os autos a que esse titular tem acesso no portal". R$ 0,35 por pedido de autos e R$ 0,20 por download (tarifa base). OCR fora do piloto.
+- "Não acessa segredo de justiça" ([página da API](https://buscaprocessos.app.br/api-cpf-cnpj)).
+
+### Lado a lado
+
+| | Judit | BuscaProcessos |
+|---|---|---|
+| Sistemas do TJRJ citados | só PJe ([cobertura](https://judit.io/cobertura-dos-tribunais/)) | eproc, PJe (legado) e DCP ([TJRJ](https://buscaprocessos.app.br/consultar-cpf/tjrj)) |
+| TRF2/JFRJ, TRT1, TRE-RJ | sim, sim, sim | sim, sim, não informado |
+| Busca pelo CPF | R$ 6,00 (tribunais em tempo real) ou R$ 1,50 (base própria) | R$ 2,00 (até 200 processos) |
+| Autos públicos | R$ 5,00 pré / R$ 3,50 pós (unidade a confirmar) | preço não público |
+| Autos com credencial de advogado | login/senha ou A1; preço à parte não informado | só A1, piloto; R$ 0,35 + R$ 0,20 |
+| Entrada | R$ 5.000 pré-pago ou R$ 1.000/mês "Plano Anual (12 meses)" | R$ 50 grátis; recarga mínima de R$ 150 |
+| Validade do crédito | não informada | não informada |
+
+**Divergência a esclarecer:** a Judit lista o TJRJ só no PJe, mas, segundo o BuscaProcessos, o TJRJ hoje funciona "majoritariamente no sistema eproc", com o PJe como acervo legado. Se for assim, a Judit pode não alcançar boa parte dos processos atuais do TJRJ.
+
+**Decisão jurídica pendente:** nos dois fornecedores, os autos completos passam pela credencial de um advogado. Cabe ao jurídico decidir se esse acesso pode ser usado para ler processos de terceiros numa análise de crédito.
+
+### Condições comerciais da Judit: o que se sabe
+
+- Validade do crédito pré-pago, fidelidade, multa e mínimo cobrado: **não publicados**. Os [Termos de Uso](https://judit.io/termos-de-uso/) (16/09/2026, seção 4) remetem "créditos, franquias, pagamentos mínimos, (...) vigência, renovação, cancelamento, multas" à proposta ou contrato.
+- A [calculadora](https://judit.io/calculadora-api) chama o pós-pago de "Plano Anual (12 meses)". Teste: "API Key de desenvolvimento (gratuita e limitada)" ([FAQ](https://docs.judit.io/resource/faq)); limite não informado.
+- **Terceiros** (todos com interesse comercial; nenhum relato de cliente encontrado em Reclame Aqui, Reddit ou LinkedIn):
+  - TrackJud, que vende a Vigilant, concorrente ([1](https://trackjud.com.br/en/blog/vigilant-vs-judit-vs-escavador), [2](https://trackjud.com.br/en/blog/best-brazilian-court-data-apis), out/2026): "R$ 1,000 monthly floor", "No free tier". Este último contradiz o link de teste grátis da Judit.
+  - [ENWP](https://enwp.com.br/blog/alternativa-judit), que vende uma API própria (set/2026): "Compromisso anual no pós-pago (...) um contrato anual pode pesar".
+  - [Planilha no Scribd](https://pt.scribd.com/document/897318805/JUDIT-Tabela-de-prec-os-2025-xlsx-Planilhas-Google), "Contrato de Serviços da API Judit", tabela de 2025 enviada por um usuário. Só o resumo automático carrega: "contrato mínimo (...) com planos mensais variando de R$1k a R$35k".
+- **Leitura prudente até a proposta:** contar com R$ 1.000/mês por 12 meses (≈ R$ 12 mil de compromisso).
+
+### Perguntas para a proposta da Judit ([formulário](https://produto.judit.io/api))
+
+1. O crédito pré-pago tem validade?
+2. O plano anual cobra a faixa de R$ 1.000 mesmo com uso menor? Tem multa de cancelamento?
+3. Os R$ 6,00 da busca e os R$ 5,00 dos autos são por CPF e por processo, ou por item?
+4. Cobrem o eproc do TJRJ? Entregam anexos de quais tribunais do RJ?
+
+### Recomendação
+
+Começar pelo **BuscaProcessos**. A entrada é muito mais barata, a página cita os três sistemas do TJRJ e os R$ 50 grátis permitem testar sem gasto, com um CPF autorizado, se os documentos do TJRJ eproc vêm de fato. A Judit fica como opção se o volume justificar ~R$ 1.000/mês e se ela confirmar o eproc do TJRJ.
