@@ -25,6 +25,18 @@ function iniciar(env = process.env) {
   }, 3_600_000)
   expurgoHorario.unref()
 
+  // Monitoramento automático: a cada hora verifica um lote dos processos que
+  // passaram do intervalo (MONITORAMENTO_INTERVALO_HORAS). Exige DATAJUD=ativado.
+  let monitoramentoHorario = null
+  if (config.monitoramento.automatico) {
+    if (env.DATAJUD !== 'ativado') throw new ErroConfig('MONITORAMENTO=ativado exige DATAJUD=ativado')
+    const ciclo = () => servico.verificarMonitoramento('sistema')
+      .catch(e => { if (e?.codigo !== 'verificacao_em_andamento') console.error('Falha no monitoramento:', e?.codigo || e?.name) })
+    monitoramentoHorario = setInterval(ciclo, 3_600_000)
+    monitoramentoHorario.unref()
+    setTimeout(ciclo, 60_000).unref()
+  }
+
   const servidor = criarServidor({ servico, config })
   servidor.listen(config.porta, config.host, () => {
     const { address, port } = servidor.address()
@@ -34,6 +46,7 @@ function iniciar(env = process.env) {
 
   const encerrar = () => {
     clearInterval(expurgoHorario)
+    if (monitoramentoHorario) clearInterval(monitoramentoHorario)
     servidor.close(() => { db.close(); process.exit(0) })
     setTimeout(() => process.exit(1), 10_000).unref()
   }
@@ -44,7 +57,7 @@ function iniciar(env = process.env) {
 
 if (require.main === module) {
   try { iniciar() } catch (e) {
-    if (e instanceof ErroConfig || /FONTE_|HTTPS|URL|DATAJUD/.test(e.message)) { console.error('Configuração inválida:', e.message); process.exit(2) }
+    if (e instanceof ErroConfig || /FONTE_|HTTPS|URL|DATAJUD|DJEN|PROCESSOS_RJ|INFOSIMPLES|Resolução/.test(e.message)) { console.error('Configuração inválida:', e.message); process.exit(2) }
     throw e
   }
 }

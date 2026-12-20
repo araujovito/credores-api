@@ -1,0 +1,182 @@
+'use strict'
+// Monitoramento de processos pelo DataJud, com um DataJud falso em memória.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { ErroFonte } = require('../src/fornecedores/contrato')
+const { criarServidor } = require('../src/servidor')
+const { montar, autorizacaoValida, idOp, CHAVE_API, CPF } = require('./ajuda')
+
+function cnj(n, ano, j, tr, origem) {
+  const dv = String(98n - (BigInt(n + ano + j + tr + origem + '00') % 97n)).padStart(2, '0')
+  return `${n}-${dv}.${ano}.${j}.${tr}.${origem}`
+}
+const POR_CPF = cnj('5001234', '2025', '8', '19', '0001')
+const POR_NOME = cnj('0801111', '2024', '8', '19', '0038')
+const OUTRO = cnj('5009999', '2023', '4', '02', '5101')
+
+// Andamentos por número; o teste empurra novos andamentos entre verificações.
+function datajudFalso() {
+  const movimentos = new Map()
+  const chamadas = []
+  let falha = null
+  return {
+    movimentos, chamadas,
+    falharCom: codigo => { falha = codigo },
+    nome: 'datajud',
+    async consultar(numero) {
+      chamadas.push(numero.formatado)
+      if (falha) throw new ErroFonte(falha)
+      const movs = movimentos.get(numero.formatado) ?? []
+      return {
+        numeroCnj: numero.formatado, tribunal: numero.tribunal, encontrado: movs.length > 0,
+        registros: movs.length ? [{ grau: 'G1', classe: { codigo: 7, nome: 'Procedimento Comum' }, orgaoJulgador: { nome: '1ª Vara' },
+          dataAjuizamento: '2025-01-10', atualizadoEm: null, totalMovimentos: movs.length,
+          movimentos: [...movs].sort((a, b) => b.data.localeCompare(a.data)) }] : [],
+      }
+    },
+  }
+}
+
+const judicialFixo = {
+  nome: 'fixo',
+  async consultar() {
+    return { dados: { completo: true, processos: [
+      { numeroCnj: POR_CPF, polo: 'Réu', identificadoPor: 'cpf' },
+      { numeroCnj: POR_NOME, polo: 'Autor', identificadoPor: 'nome' },
+    ] } }
+  },
+}
+
+async function preparar(extra = {}) {
+  const dj = datajudFalso()
+  const ctx = montar({ datajud: dj, fornecedores: { judicial: judicialFixo }, ...extra })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const analise = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  return { ...ctx, dj, aut, analise }
+}
+
+const mov = (data, nome) => ({ data, codigo: 1, nome })
+
+test('monitoramento: inclui pela análise só os achados pelo CPF; nome só se listado', async () => {
+  const { servico, aut, analise } = await preparar()
+  const r = servico.incluirMonitoramento('op1', aut.id, { analiseId: analise.id })
+  assert.deepEqual(r.incluidos.map(m => m.numeroCnj), [POR_CPF])
+  assert.equal(r.incluidos[0].tribunal, 'TJRJ')
+
+  const r2 = servico.incluirMonitoramento('op1', aut.id, { analiseId: analise.id, numeros: [POR_NOME, '123'] })
+  assert.deepEqual(r2.incluidos.map(m => m.numeroCnj), [POR_NOME])
+  assert.equal(r2.jaMonitorados.length, 1)
+  assert.equal(r2.recusados.length, 1)
+
+  assert.throws(() => servico.incluirMonitoramento('op1', aut.id, {}), e => e.status === 400)
+  assert.equal(servico.listarMonitoramento('op1', { autorizacaoId: aut.id }).length, 2)
+})
+
+test('monitoramento: linha de base, novidades, encerramento por revogação e limite do DataJud', async () => {
+  const { servico, aut, dj, avancarDias, db } = await preparar()
+  servico.incluirMonitoramento('op1', aut.id, { numeros: [POR_CPF, OUTRO] })
+  dj.movimentos.set(POR_CPF, [mov('2025-01-10T10:00:00.000Z', 'Distribuição')])
+
+  let v = await servico.verificarMonitoramento('sistema')
+  assert.equal(v.verificados, 2)
+  assert.equal(v.comNovidade, 0, 'primeira verificação é só a linha de base')
+  assert.equal(v.pendentes, 0)
+
+  // Antes do intervalo, nada é consultado de novo.
+  v = await servico.verificarMonitoramento('sistema')
+  assert.equal(v.verificados, 0)
+  assert.equal(dj.chamadas.length, 2)
+
+  dj.movimentos.get(POR_CPF).push(mov('2026-12-15T10:00:00.000Z', 'Sentença'), mov('2026-12-18T10:00:00.000Z', 'Publicação'))
+  avancarDias(8)
+  v = await servico.verificarMonitoramento('sistema')
+  assert.equal(v.comNovidade, 1)
+  const lista = servico.listarMonitoramento('op1', { autorizacaoId: aut.id })
+  assert.equal(lista[0].numeroCnj, POR_CPF, 'com novidade aparece primeiro')
+  const m = servico.obterMonitorado('op1', lista[0].id)
+  assert.equal(m.novidades.length, 1)
+  assert.deepEqual(m.novidades[0].movimentos.map(x => x.nome), ['Publicação', 'Sentença'])
+  assert.equal(m.estado.registros[0].totalMovimentos, 3)
+  assert.equal(m.ultimoMovimentoEm, '2026-12-18T10:00:00.000Z')
+
+  // Limite do DataJud: para o ciclo sem insistir.
+  avancarDias(8)
+  dj.falharCom('limite_fornecedor')
+  const antes = dj.chamadas.length
+  v = await servico.verificarMonitoramento('sistema')
+  assert.equal(v.interrompidaPorLimite, true)
+  assert.equal(dj.chamadas.length, antes + 1)
+  dj.falharCom(null)
+
+  // Revogada a autorização, o acompanhamento para e nada mais é consultado.
+  servico.revogarAutorizacao('admin', aut.id, { eliminarAnalises: false })
+  assert.ok(servico.listarMonitoramento('op1', { autorizacaoId: aut.id }).every(x => x.situacao === 'encerrado' && x.motivoEncerramento === 'autorizacao_revogada'))
+  avancarDias(8)
+  const n = dj.chamadas.length
+  await servico.verificarMonitoramento('sistema')
+  assert.equal(dj.chamadas.length, n)
+  assert.throws(() => servico.incluirMonitoramento('op1', aut.id, { numeros: [POR_CPF] }), e => e.status === 403)
+
+  // Expurgo: encerrados somem depois da retenção das análises.
+  avancarDias(31)
+  servico.expurgar()
+  assert.equal(db.prepare('select count(*) n from monitorados').get().n, 0)
+})
+
+test('monitoramento: vencimento encerra; escopo exigido; titular vê e elimina; nada em claro no banco', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'credores-mon-'))
+  const arquivo = path.join(dir, 'db.sqlite')
+  try {
+    const { servico, aut, avancarDias, db } = await preparar({ banco: arquivo })
+    servico.incluirMonitoramento('op1', aut.id, { numeros: [POR_CPF] })
+    db.exec('pragma wal_checkpoint(truncate)')
+    const bruto = fs.readFileSync(arquivo).toString('latin1')
+    assert.ok(!bruto.includes(POR_CPF) && !bruto.includes(POR_CPF.replace(/\D/g, '')), 'número do processo cifrado')
+
+    const acesso = servico.dadosDoTitular('admin', { cpf: CPF })
+    assert.equal(acesso.monitorados.length, 1)
+    assert.equal(acesso.monitorados[0].numeroCnj, POR_CPF)
+
+    const semJudicial = servico.registrarAutorizacao('op1', autorizacaoValida({ escopos: ['cadastro'] }))
+    assert.throws(() => servico.incluirMonitoramento('op1', semJudicial.id, { numeros: [POR_CPF] }), e => e.codigo === 'fora_do_escopo')
+
+    avancarDias(120)
+    const v = await servico.verificarMonitoramento('sistema')
+    assert.equal(v.encerrados, 1)
+    assert.equal(servico.listarMonitoramento('op1', {})[0].motivoEncerramento, 'autorizacao_vencida')
+
+    const e = servico.eliminarTitular('admin', { cpf: CPF })
+    assert.equal(e.monitorados, 1)
+    db.close()
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('monitoramento: rotas HTTP e DataJud desligado', async () => {
+  const { servico, config, aut } = await preparar()
+  const s = criarServidor({ servico, config, log: {} })
+  await new Promise(ok => s.listen(0, '127.0.0.1', ok))
+  const base = `http://127.0.0.1:${s.address().port}`
+  const h = { authorization: `Bearer ${CHAVE_API}`, 'x-operador': 'op1', 'content-type': 'application/json' }
+  try {
+    let r = await fetch(`${base}/v1/autorizacoes/${aut.id}/monitoramento`, { method: 'POST', headers: h, body: JSON.stringify({ numeros: [POR_CPF] }) })
+    assert.equal(r.status, 201)
+    const id = (await r.json()).incluidos[0].id
+    r = await fetch(`${base}/v1/monitoramento/verificacao`, { method: 'POST', headers: h, body: '{}' })
+    assert.equal((await r.json()).verificados, 1)
+    r = await fetch(`${base}/v1/monitoramento?autorizacaoId=${aut.id}`, { headers: h })
+    assert.equal((await r.json()).monitorados.length, 1)
+    r = await fetch(`${base}/v1/monitoramento/${id}`, { headers: h })
+    assert.equal((await r.json()).numeroCnj, POR_CPF)
+    r = await fetch(`${base}/v1/monitoramento/${id}/encerramento`, { method: 'POST', headers: h, body: '{}' })
+    assert.equal((await r.json()).situacao, 'encerrado')
+    r = await fetch(`${base}/v1/monitoramento/${id}/encerramento`, { method: 'POST', headers: h, body: '{}' })
+    assert.equal(r.status, 409)
+  } finally { await new Promise(ok => s.close(ok)) }
+
+  const { servico: semDj, aut: a2 } = await preparar({ datajud: null })
+  assert.throws(() => semDj.incluirMonitoramento('op1', a2.id, { numeros: [POR_CPF] }), e => e.codigo === 'datajud_desativado')
+  await assert.rejects(semDj.verificarMonitoramento('sistema'), e => e.codigo === 'datajud_desativado')
+})

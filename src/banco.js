@@ -61,6 +61,42 @@ create table if not exists documentos (
 );
 create index if not exists documentos_analise on documentos(analise_id);
 
+-- Processos acompanhados enquanto a autorização do titular vale (DataJud).
+-- O número do processo, ligado ao titular, é dado pessoal: vai cifrado; o
+-- HMAC dele só impede repetir o mesmo processo na mesma autorização.
+create table if not exists monitorados (
+  id text primary key,
+  autorizacao_id text not null references autorizacoes(id) on delete cascade,
+  cpf_hmac text not null,
+  numero_hmac text not null,
+  numero blob not null,              -- cifrado: número CNJ
+  tribunal text not null,
+  analise_id text,                   -- análise de origem (pode expirar antes)
+  situacao text not null check (situacao in ('ativo','encerrado')),
+  motivo_encerramento text,
+  encerrado_em integer,
+  criado_por text not null,
+  criado_em integer not null,
+  verificado_em integer,
+  ultimo_erro text,
+  total_movimentos integer,
+  ultimo_movimento_em text,
+  ultima_novidade_em integer,
+  estado blob,                       -- cifrado: resumo do DataJud
+  unique (autorizacao_id, numero_hmac)
+);
+create index if not exists monitorados_fila on monitorados(situacao, verificado_em);
+create index if not exists monitorados_cpf on monitorados(cpf_hmac);
+
+create table if not exists monitoramento_eventos (
+  id integer primary key,
+  monitorado_id text not null references monitorados(id) on delete cascade,
+  em integer not null,
+  novos integer not null,
+  detalhe blob not null              -- cifrado: andamentos novos
+);
+create index if not exists monitoramento_eventos_mon on monitoramento_eventos(monitorado_id);
+
 -- Sem dado pessoal: serve para medir custo, falhas e tempo por fornecedor.
 create table if not exists chamadas_fornecedor (
   id integer primary key,

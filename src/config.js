@@ -53,6 +53,7 @@ function chavesApi(env) {
 function carregarConfig(env = process.env) {
   const modo = env.MODO || 'producao'
   if (!['producao', 'demonstracao'].includes(modo)) throw new ErroConfig('MODO deve ser producao ou demonstracao')
+  if (!['ativado', 'desativado', undefined, ''].includes(env.MONITORAMENTO)) throw new ErroConfig('MONITORAMENTO deve ser ativado ou desativado')
   return {
     modo,
     host: env.HOST || '127.0.0.1',
@@ -66,6 +67,14 @@ function carregarConfig(env = process.env) {
     tempoLimitePorFonte: Object.fromEntries(FONTES.map(f => [f, inteiro(env, `TEMPO_LIMITE_MS_${f.toUpperCase()}`, inteiro(env, 'TEMPO_LIMITE_MS', 15000, 100, 120000), 100, 600000)])),
     // DataJud responde em 15 a 50 s: limite próprio, folgado.
     tempoLimiteDatajudMs: inteiro(env, 'TEMPO_LIMITE_MS_DATAJUD', 90000, 100, 600000),
+    // Monitoramento (DataJud): cada processo é verificado de novo depois de
+    // MONITORAMENTO_INTERVALO_HORAS; cada ciclo verifica no máximo MONITORAMENTO_LOTE.
+    monitoramento: {
+      automatico: (env.MONITORAMENTO || 'desativado') === 'ativado',
+      intervaloHoras: inteiro(env, 'MONITORAMENTO_INTERVALO_HORAS', 168, 1, 720),
+      lote: inteiro(env, 'MONITORAMENTO_LOTE', 20, 1, 500),
+      maxPorAutorizacao: inteiro(env, 'MONITORAMENTO_MAX_POR_AUTORIZACAO', 100, 1, 1000),
+    },
     retencaoAnaliseDias: inteiro(env, 'RETENCAO_ANALISE_DIAS', 30, 1, 3650),
     retencaoAutorizacaoDias: inteiro(env, 'RETENCAO_AUTORIZACAO_DIAS', 1825, 0, 7300),
     retencaoAuditoriaDias: inteiro(env, 'RETENCAO_AUDITORIA_DIAS', 1825, 30, 7300),

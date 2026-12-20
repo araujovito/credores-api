@@ -133,7 +133,11 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const eliminadas = transacao(db, () => {
       db.prepare('update autorizacoes set revogada_em = ?, revogada_por = ? where id = ?').run(config.agora(), operador, a.id)
       const n = eliminarAnalises ? Number(db.prepare('delete from analises where autorizacao_id = ?').run(a.id).changes) : 0
-      auditar(operador, 'autorizacao.revogada', a.id, { eliminarAnalises, analisesEliminadas: n })
+      // Sem autorização, o acompanhamento para; com eliminação, some junto.
+      const monitorados = eliminarAnalises
+        ? Number(db.prepare('delete from monitorados where autorizacao_id = ?').run(a.id).changes)
+        : Number(db.prepare("update monitorados set situacao = 'encerrado', motivo_encerramento = 'autorizacao_revogada', encerrado_em = ? where autorizacao_id = ? and situacao = 'ativo'").run(config.agora(), a.id).changes)
+      auditar(operador, 'autorizacao.revogada', a.id, { eliminarAnalises, analisesEliminadas: n, monitorados })
       return n
     })
     if (eliminadas) db.exec('pragma wal_checkpoint(truncate)')
@@ -331,17 +335,19 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const cpfHmac = cpfObrigatorio(entrada)
     const autorizacoes = db.prepare('select * from autorizacoes where cpf_hmac = ? order by registrada_em').all(cpfHmac).map(l => publica(lerAutorizacao(l)))
     const analises = db.prepare('select * from analises where cpf_hmac = ? order by criada_em').all(cpfHmac).map(l => montarAnalise(l, true))
-    auditar(operador, 'titular.acesso', cpfHmac, { autorizacoes: autorizacoes.length, analises: analises.length })
-    return { autorizacoes, analises }
+    const monitorados = db.prepare('select * from monitorados where cpf_hmac = ? order by criado_em').all(cpfHmac).map(l => montarMonitorado(l, { comEstado: true }))
+    auditar(operador, 'titular.acesso', cpfHmac, { autorizacoes: autorizacoes.length, analises: analises.length, monitorados: monitorados.length })
+    return { autorizacoes, analises, monitorados }
   }
 
   function eliminarTitular(operador, entrada) {
     const cpfHmac = cpfObrigatorio(entrada)
     const r = transacao(db, () => {
       const analises = Number(db.prepare('delete from analises where cpf_hmac = ?').run(cpfHmac).changes)
+      const monitorados = Number(db.prepare('delete from monitorados where cpf_hmac = ?').run(cpfHmac).changes)
       const autorizacoes = Number(db.prepare('delete from autorizacoes where cpf_hmac = ?').run(cpfHmac).changes)
-      auditar(operador, 'titular.eliminado', cpfHmac, { autorizacoes, analises })
-      return { autorizacoes, analises }
+      auditar(operador, 'titular.eliminado', cpfHmac, { autorizacoes, analises, monitorados })
+      return { autorizacoes, analises, monitorados }
     })
     db.exec('pragma wal_checkpoint(truncate)')
     return { eliminado: true, ...r }
@@ -354,6 +360,10 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const limiteAutorizacao = new Intl.DateTimeFormat('sv-SE', { timeZone: fuso }).format(agora - config.retencaoAutorizacaoDias * DIA)
     const r = transacao(db, () => {
       const analises = Number(db.prepare('delete from analises where expira_em < ?').run(agora).changes)
+      // Acompanhamento encerrado e novidades antigas seguem a retenção das análises.
+      const limiteAnalise = agora - config.retencaoAnaliseDias * DIA
+      db.prepare("delete from monitorados where situacao = 'encerrado' and encerrado_em < ?").run(limiteAnalise)
+      db.prepare('delete from monitoramento_eventos where em < ?').run(limiteAnalise)
       const autorizacoes = Number(db.prepare('delete from autorizacoes where valida_ate < ? or (revogada_em is not null and revogada_em < ?)')
         .run(limiteAutorizacao, agora - config.retencaoAutorizacaoDias * DIA).changes)
       const corte = agora - config.retencaoAuditoriaDias * DIA
@@ -396,10 +406,12 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   // Capa e andamentos de um processo pelo número CNJ. Não envolve CPF nem
   // titular (o DataJud não traz as partes), por isso não exige autorização;
   // toda consulta vai para a auditoria e para as métricas.
-  async function consultarProcesso(operador, numero) {
+  const exigirDatajud = () => {
     if (!datajud) throw new ErroServico(503, 'datajud_desativado', 'Consulta ao DataJud desativada. Defina DATAJUD=ativado.')
-    const cnj = analisarNumeroCnj(numero)
-    if (cnj.erro) throw invalido(cnj.erro, 'numero_cnj_invalido')
+  }
+
+  // Uma chamada ao DataJud com tempo limite; registra a métrica (sem dado pessoal).
+  async function chamarDatajud(cnj, fonte) {
     const inicio = Date.now()
     const controle = new AbortController()
     const temporizador = setTimeout(() => controle.abort(), config.tempoLimiteDatajudMs)
@@ -412,7 +424,15 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       clearTimeout(temporizador)
     }
     db.prepare('insert into chamadas_fornecedor (em, fonte, fornecedor, situacao, codigo_erro, duracao_ms, custo_centavos) values (?, ?, ?, ?, ?, ?, ?)')
-      .run(config.agora(), 'processo', datajud.nome, erro ? 'falha' : 'ok', erro ?? null, Date.now() - inicio, null)
+      .run(config.agora(), fonte, datajud.nome, erro ? 'falha' : 'ok', erro ?? null, Date.now() - inicio, null)
+    return { resultado, erro }
+  }
+
+  async function consultarProcesso(operador, numero) {
+    exigirDatajud()
+    const cnj = analisarNumeroCnj(numero)
+    if (cnj.erro) throw invalido(cnj.erro, 'numero_cnj_invalido')
+    const { resultado, erro } = await chamarDatajud(cnj, 'processo')
     auditar(operador, 'processo.consultado', cnj.formatado, { tribunal: cnj.tribunal, ...(erro ? { erro } : { encontrado: resultado.encontrado }) })
     if (erro === 'tempo_esgotado') throw new ErroServico(504, 'tempo_esgotado', 'O DataJud não respondeu dentro do tempo limite.')
     if (erro === 'credencial_recusada') throw new ErroServico(502, 'datajud_chave_recusada', 'O DataJud recusou a chave pública: o CNJ pode tê-la trocado. Atualize DATAJUD_CHAVE (ver docs/API.md).')
@@ -420,6 +440,196 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     if (/^http_5\d\d$/.test(erro)) throw new ErroServico(503, 'datajud_indisponivel', `O DataJud está fora do ar ou instável (${erro}). Tente de novo mais tarde.`)
     if (erro) throw new ErroServico(502, 'datajud_falhou', `O DataJud falhou (${erro}).`)
     return resultado
+  }
+
+  // ---------- monitoramento (DataJud) ----------
+  //
+  // Acompanha processos do titular enquanto a autorização vale e cobre a fonte
+  // "judicial". Cada verificação compara os andamentos com os da anterior e
+  // registra os novos. Autorização vencida ou revogada encerra o acompanhamento
+  // na verificação seguinte, sem consultar mais nada.
+
+  const hmacNumero = digitos => hmacCpf(chaveHmac, `cnj:${digitos}`)
+
+  function montarMonitorado(l, { comEstado = false } = {}) {
+    const numero = decifrarJson(chaveCifra, l.numero, `monitorado:${l.id}:numero`)
+    const m = {
+      id: l.id,
+      autorizacaoId: l.autorizacao_id,
+      numeroCnj: numero,
+      tribunal: l.tribunal,
+      analiseId: l.analise_id,
+      situacao: l.situacao,
+      motivoEncerramento: l.motivo_encerramento,
+      criadoPor: l.criado_por,
+      criadoEm: new Date(l.criado_em).toISOString(),
+      verificadoEm: l.verificado_em ? new Date(l.verificado_em).toISOString() : null,
+      ultimoErro: l.ultimo_erro,
+      totalMovimentos: l.total_movimentos,
+      ultimoMovimentoEm: l.ultimo_movimento_em,
+      ultimaNovidadeEm: l.ultima_novidade_em ? new Date(l.ultima_novidade_em).toISOString() : null,
+    }
+    if (comEstado) {
+      m.estado = l.estado ? decifrarJson(chaveCifra, l.estado, `monitorado:${l.id}:estado`) : null
+      m.novidades = db.prepare('select * from monitoramento_eventos where monitorado_id = ? order by id desc limit 50').all(l.id)
+        .map(e => ({ em: new Date(e.em).toISOString(), novos: e.novos, movimentos: decifrarJson(chaveCifra, e.detalhe, `evento:${e.id}`) }))
+    }
+    return m
+  }
+
+  function buscarMonitorado(id) {
+    const l = db.prepare('select * from monitorados where id = ?').get(String(id))
+    if (!l) throw naoEncontrado()
+    return l
+  }
+
+  // Processos de uma análise: entram sozinhos só os achados pelo CPF. Os achados
+  // só pelo nome (possível homônimo) entram se o operador listar o número.
+  function numerosDaAnalise(analiseId, autorizacaoId) {
+    const linha = buscarLinhaAnalise(analiseId)
+    if (linha.autorizacao_id !== autorizacaoId) throw invalido('A análise informada é de outra autorização.', 'analise_de_outra_autorizacao')
+    if (linha.situacao !== 'concluida' || !linha.resultado) throw new ErroServico(409, 'nao_concluida', 'A análise ainda não foi concluída.')
+    const r = decifrarJson(chaveCifra, linha.resultado, `analise:${linha.id}`)
+    const judicial = r.fontes?.judicial
+    if (judicial?.situacao !== 'ok') return []
+    return judicial.dados.processos.filter(p => (p.identificadoPor ?? 'cpf') === 'cpf').map(p => p.numeroCnj)
+  }
+
+  function incluirMonitoramento(operador, autorizacaoId, entrada = {}) {
+    exigirDatajud()
+    const autorizacao = buscarAutorizacao(autorizacaoId)
+    if (autorizacao.situacao !== 'valida') throw new ErroServico(403, `autorizacao_${autorizacao.situacao}`, `Autorização ${autorizacao.situacao}: monitoramento não permitido.`)
+    if (!autorizacao.escopos.includes('judicial')) throw new ErroServico(403, 'fora_do_escopo', 'O termo não autoriza: judicial.')
+    const { numeros = [], analiseId } = entrada
+    if (!Array.isArray(numeros) || numeros.length > 100) throw invalido('numeros deve ser uma lista de até 100 números CNJ.')
+    if (!numeros.length && !analiseId) throw invalido('Informe numeros, analiseId ou os dois.')
+    const candidatos = [...numeros, ...(analiseId ? numerosDaAnalise(String(analiseId), autorizacao.id) : [])]
+    const validos = new Map(), recusados = []
+    for (const n of candidatos) {
+      const cnj = analisarNumeroCnj(n)
+      if (cnj.erro) recusados.push({ numero: String(n).slice(0, 40), motivo: cnj.erro })
+      else validos.set(cnj.digitos, cnj)
+    }
+    const ativos = db.prepare("select count(*) n from monitorados where autorizacao_id = ? and situacao = 'ativo'").get(autorizacao.id).n
+    const cpfHmac = hmacCpf(chaveHmac, autorizacao._dados.cpf)
+    const incluidos = [], jaMonitorados = []
+    transacao(db, () => {
+      for (const cnj of validos.values()) {
+        const nh = hmacNumero(cnj.digitos)
+        const existente = db.prepare('select * from monitorados where autorizacao_id = ? and numero_hmac = ?').get(autorizacao.id, nh)
+        if (existente?.situacao === 'ativo') { jaMonitorados.push(existente.id); continue }
+        if (ativos + incluidos.length >= config.monitoramento.maxPorAutorizacao) {
+          recusados.push({ numero: cnj.formatado, motivo: `Limite de ${config.monitoramento.maxPorAutorizacao} processos monitorados por autorização.` })
+          continue
+        }
+        if (existente) {
+          db.prepare("update monitorados set situacao = 'ativo', motivo_encerramento = null, encerrado_em = null where id = ?").run(existente.id)
+          incluidos.push(existente.id)
+          continue
+        }
+        const id = novoId()
+        db.prepare(`insert into monitorados (id, autorizacao_id, cpf_hmac, numero_hmac, numero, tribunal, analise_id, situacao, criado_por, criado_em)
+                    values (?, ?, ?, ?, ?, ?, ?, 'ativo', ?, ?)`).run(
+          id, autorizacao.id, cpfHmac, nh, cifrarJson(chaveCifra, cnj.formatado, `monitorado:${id}:numero`), cnj.tribunal,
+          analiseId ? String(analiseId) : null, operador, config.agora())
+        incluidos.push(id)
+      }
+      auditar(operador, 'monitoramento.incluido', autorizacao.id, { incluidos: incluidos.length, jaMonitorados: jaMonitorados.length, recusados: recusados.length, analiseId: analiseId ?? null })
+    })
+    const ler = ids => ids.map(id => montarMonitorado(buscarMonitorado(id)))
+    return { incluidos: ler(incluidos), jaMonitorados: ler(jaMonitorados), recusados }
+  }
+
+  function listarMonitoramento(operador, { autorizacaoId, situacao, limite = 100 } = {}) {
+    if (situacao !== undefined && !['ativo', 'encerrado'].includes(situacao)) throw invalido('situacao deve ser ativo ou encerrado.')
+    const n = Math.min(Math.max(Number(limite) || 100, 1), 500)
+    const filtros = [], valores = []
+    if (autorizacaoId) { filtros.push('autorizacao_id = ?'); valores.push(String(autorizacaoId)) }
+    if (situacao) { filtros.push('situacao = ?'); valores.push(situacao) }
+    const linhas = db.prepare(`select * from monitorados ${filtros.length ? 'where ' + filtros.join(' and ') : ''}
+      order by coalesce(ultima_novidade_em, 0) desc, criado_em desc limit ?`).all(...valores, n)
+    auditar(operador, 'monitoramento.listado', null, { autorizacaoId: autorizacaoId ?? null, quantidade: linhas.length })
+    return linhas.map(l => montarMonitorado(l))
+  }
+
+  function obterMonitorado(operador, id) {
+    const l = buscarMonitorado(id)
+    auditar(operador, 'monitoramento.consultado', l.id)
+    return montarMonitorado(l, { comEstado: true })
+  }
+
+  function encerrarMonitorado(operador, id) {
+    const l = buscarMonitorado(id)
+    if (l.situacao === 'encerrado') throw new ErroServico(409, 'ja_encerrado', 'Monitoramento já encerrado.')
+    db.prepare("update monitorados set situacao = 'encerrado', motivo_encerramento = 'pedido_do_operador', encerrado_em = ? where id = ?").run(config.agora(), l.id)
+    auditar(operador, 'monitoramento.encerrado', l.id, { motivo: 'pedido_do_operador' })
+    return montarMonitorado(buscarMonitorado(l.id))
+  }
+
+  // Resumo guardado a cada verificação: capa e os 20 andamentos mais recentes de cada grau.
+  const resumoDatajud = r => ({
+    encontrado: r.encontrado,
+    registros: r.registros.map(g => ({
+      grau: g.grau, classe: g.classe?.nome ?? null, orgaoJulgador: g.orgaoJulgador?.nome ?? null,
+      dataAjuizamento: g.dataAjuizamento, atualizadoEm: g.atualizadoEm, totalMovimentos: g.totalMovimentos,
+      movimentos: g.movimentos.slice(0, 20),
+    })),
+  })
+
+  let verificando = false
+  async function verificarMonitoramento(operador = 'sistema', { limite } = {}) {
+    exigirDatajud()
+    if (verificando) throw new ErroServico(409, 'verificacao_em_andamento', 'Já existe uma verificação em andamento.')
+    verificando = true
+    const lote = Math.min(Math.max(Number(limite) || config.monitoramento.lote, 1), 500)
+    const corte = config.agora() - config.monitoramento.intervaloHoras * 3_600_000
+    const r = { verificados: 0, comNovidade: 0, falhas: 0, encerrados: 0, interrompidaPorLimite: false }
+    try {
+      const fila = db.prepare(`select * from monitorados where situacao = 'ativo' and (verificado_em is null or verificado_em <= ?)
+        order by coalesce(verificado_em, 0), criado_em limit ?`).all(corte, lote)
+      for (const l of fila) {
+        const autorizacao = buscarAutorizacao(l.autorizacao_id)
+        if (autorizacao.situacao !== 'valida' || !autorizacao.escopos.includes('judicial')) {
+          const motivo = autorizacao.situacao !== 'valida' ? `autorizacao_${autorizacao.situacao}` : 'fora_do_escopo'
+          db.prepare("update monitorados set situacao = 'encerrado', motivo_encerramento = ?, encerrado_em = ? where id = ?").run(motivo, config.agora(), l.id)
+          r.encerrados++
+          continue
+        }
+        const cnj = analisarNumeroCnj(decifrarJson(chaveCifra, l.numero, `monitorado:${l.id}:numero`))
+        const { resultado, erro } = await chamarDatajud(cnj, 'monitoramento')
+        if (erro) {
+          r.falhas++
+          db.prepare('update monitorados set verificado_em = ?, ultimo_erro = ? where id = ?').run(config.agora(), erro, l.id)
+          // Limite do DataJud: parar o ciclo em vez de insistir; o resto fica para o próximo.
+          if (erro === 'limite_fornecedor') { r.interrompidaPorLimite = true; break }
+          continue
+        }
+        r.verificados++
+        const todos = resultado.registros.flatMap(g => g.movimentos.map(m => ({ ...m, grau: g.grau })))
+        const maisRecente = todos.reduce((a, m) => (m.data && m.data > a ? m.data : a), '') || null
+        const total = resultado.registros.reduce((a, g) => a + g.totalMovimentos, 0)
+        // Primeira verificação só registra a linha de base.
+        const novos = l.estado === null ? []
+          : todos.filter(m => m.data && (!l.ultimo_movimento_em || m.data > l.ultimo_movimento_em)).sort((a, b) => b.data.localeCompare(a.data)).slice(0, 100)
+        transacao(db, () => {
+          if (novos.length) {
+            const ev = db.prepare('insert into monitoramento_eventos (monitorado_id, em, novos, detalhe) values (?, ?, ?, ?)').run(l.id, config.agora(), novos.length, Buffer.alloc(0))
+            const evId = Number(ev.lastInsertRowid)
+            db.prepare('update monitoramento_eventos set detalhe = ? where id = ?').run(cifrarJson(chaveCifra, novos, `evento:${evId}`), evId)
+          }
+          db.prepare(`update monitorados set verificado_em = ?, ultimo_erro = null, total_movimentos = ?, ultimo_movimento_em = ?,
+              ultima_novidade_em = coalesce(?, ultima_novidade_em), estado = ? where id = ?`).run(
+            config.agora(), total, maisRecente ?? l.ultimo_movimento_em, novos.length ? config.agora() : null,
+            cifrarJson(chaveCifra, resumoDatajud(resultado), `monitorado:${l.id}:estado`), l.id)
+        })
+        if (novos.length) r.comNovidade++
+      }
+      const pendentes = db.prepare("select count(*) n from monitorados where situacao = 'ativo' and (verificado_em is null or verificado_em <= ?)").get(corte).n
+      auditar(operador, 'monitoramento.verificado', null, { ...r, pendentes })
+      return { ...r, pendentes }
+    } finally {
+      verificando = false
+    }
   }
 
   function situacaoFontes() {
@@ -431,6 +641,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     executarAnalise, obterAnalise, listarAnalises, obterDocumento, revisarAnalise,
     dadosDoTitular, eliminarTitular, expurgar, recuperarInterrompidas, metricas, listarAuditoria, situacaoFontes,
     consultarProcesso,
+    incluirMonitoramento, listarMonitoramento, obterMonitorado, encerrarMonitorado, verificarMonitoramento,
   }
 }
 

@@ -152,8 +152,8 @@ test('titular: acesso devolve tudo sobre o CPF e eliminação apaga sem deixar C
     for (const trecho of ['52998224725', '529.982.247-25', 'Marina Exemplo', 'Banco Exemplo']) assert.ok(!bruto.includes(trecho), `${trecho} em claro no banco`)
 
     const r = servico.eliminarTitular('admin', { cpf: CPF })
-    assert.deepEqual(r, { eliminado: true, autorizacoes: 1, analises: 1 })
-    assert.deepEqual(servico.dadosDoTitular('admin', { cpf: CPF }), { autorizacoes: [], analises: [] })
+    assert.deepEqual(r, { eliminado: true, autorizacoes: 1, analises: 1, monitorados: 0 })
+    assert.deepEqual(servico.dadosDoTitular('admin', { cpf: CPF }), { autorizacoes: [], analises: [], monitorados: [] })
     assert.equal(servico.dadosDoTitular('admin', { cpf: CPF_OUTRO }).autorizacoes.length, 1)
     assert.equal(db.prepare('select count(*) n from documentos').get().n, 0)
     const eventos = servico.listarAuditoria('admin', {})
