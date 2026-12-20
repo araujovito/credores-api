@@ -20,6 +20,8 @@ const SINAIS = {
   outro_cpf_junto_ao_nome: 'CPF de outra pessoa junto do nome',
 }
 const SITUACAO = { ativo: ['aviso', 'Ativo'], encerrado: ['ok', 'Encerrado'], indefinida: ['neutro', 'Situação indefinida'], nao_encontrado: ['neutro', 'Não está no DataJud'], falha: ['erro', 'Consulta falhou'] }
+const rotulo = (tabela, chave) => (Object.hasOwn(tabela, chave) ? tabela[chave] : ['neutro', String(chave)])
+const soDigitos = n => String(n ?? '').replace(/\D/g, '')
 const selo = ([tipo, rotulo]) => `<span class="selo ${tipo}">${esc(rotulo)}</span>`
 
 function processoHtml(p, extra = {}) {
@@ -40,24 +42,28 @@ function processoHtml(p, extra = {}) {
   return `
     <article class="processo">
       <h3>${esc(p.numeroCnj)} <small>titular como ${esc(p.polo)}</small></h3>
-      <p>${ident ? selo(IDENTIDADE[ident.conclusao] ?? ['neutro', ident.conclusao]) : (p.revisarIdentidade ? selo(IDENTIDADE.sem_sinal) : '')}
-         ${extra.situacao ? selo(SITUACAO[extra.situacao] ?? ['neutro', extra.situacao]) : selo(['neutro', 'Situação ainda não consultada'])}
+      <p>${ident ? selo(rotulo(IDENTIDADE, ident.conclusao)) : (p.revisarIdentidade ? selo(IDENTIDADE.sem_sinal) : '')}
+         ${extra.situacao ? selo(rotulo(SITUACAO, extra.situacao)) : selo(['neutro', 'Situação ainda não consultada'])}
          ${p.naoDeclarado ? selo(['aviso', 'Não declarado pelo titular']) : ''}</p>
       <table>${linhas.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join('')}</table>
       ${extra.erroPublicacoes ? `<p class="meta">Publicações e conferência de identidade não obtidas (${esc(extra.erroPublicacoes)}): repetir a busca de andamentos.</p>` : ''}
-      ${publicacoes ? `<h4>Decisões e despachos publicados (${extra.totalPublicacoes ?? (extra.publicacoes ?? []).length}${extra.publicacoesParciais ? ' ou mais' : ''} no diário; os mais recentes abaixo)</h4>${publicacoes}` : ''}
+      ${publicacoes ? `<h4>Decisões e despachos publicados (${Number(extra.totalPublicacoes ?? (extra.publicacoes ?? []).length) || 0}${extra.publicacoesParciais ? ' ou mais' : ''} no diário; os mais recentes abaixo)</h4>${publicacoes}` : ''}
     </article>`
 }
 
 function relatorioHtml(a) {
   const j = a.resumo?.judicial
   const processos = j ? [...j.reu, ...j.autor, ...j.outros] : []
-  const enriquecidos = a.andamentos?.processos ?? {}
-  const grupo = (titulo, lista) => lista.length ? `<h2>${esc(titulo)} (${lista.length})</h2>${lista.map(p => processoHtml(p, enriquecidos[p.numeroCnj])).join('')}` : ''
+  // Os números chegam com ou sem máscara conforme o fornecedor: casa pelos dígitos.
+  const enriquecidos = new Map(Object.entries(a.andamentos?.processos ?? {}).map(([n, v]) => [soDigitos(n), v]))
+  const grupo = (titulo, lista) => lista.length ? `<h2>${esc(titulo)} (${lista.length})</h2>${lista.map(p => processoHtml(p, enriquecidos.get(soDigitos(p.numeroCnj)))).join('')}` : ''
   const aConferir = processos.filter(p => p.revisarIdentidade).length
   const fontes = Object.entries(a.fontes ?? {}).map(([f, r]) => `<tr><th>${esc(FONTES[f] ?? f)}</th><td>${r.situacao === 'ok' ? selo(['ok', 'Consultada']) : selo(['erro', `Falhou: ${r.erro ?? r.situacao}`])}</td></tr>`).join('')
   const cobertura = (j?.cobertura ?? []).map(c => `<tr><td>${esc(c.tribunal)}</td><td>${esc({ cpf: 'pelo CPF', nome: 'pelo nome', certidao: 'certidão' }[c.meio] ?? c.meio)}</td><td>${c.situacao === 'ok' ? 'ok' : `falhou (${esc(c.erro)})`}</td><td>${c.certidao ? (c.certidao.consta ? 'certidão positiva' : 'certidão negativa') : esc(c.quantidade ?? '')}</td></tr>`).join('')
   const revisao = { pendente: ['aviso', 'Revisão pendente'], conferida: ['ok', 'Conferida'], contestada: ['erro', 'Contestada'] }[a.revisao?.situacao] ?? ['neutro', '—']
+  // Análise não concluída não tem alertas nem fontes: dizer "nenhum alerta" seria enganoso.
+  const alertasHtml = a.situacao !== 'concluida' ? '' : `<h2>O que pede atenção (${(a.alertas ?? []).length})</h2>
+${(a.alertas ?? []).length ? `<ul class="alertas">${a.alertas.map(x => `<li><strong>${esc(FONTES[x.fonte] ?? x.fonte)}:</strong> ${esc(x.mensagem)}</li>`).join('')}</ul>` : '<p>Nenhum alerta.</p>'}`
   return `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Análise de credor — ${esc(a.titular?.nome)}</title>
@@ -78,15 +84,13 @@ function relatorioHtml(a) {
 <p class="meta">Análise ${esc(a.id)} · executada por ${esc(a.executadaPor)} em ${data(a.concluidaEm ?? a.criadaEm)} · os dados são apagados em ${data(a.expiraEm)}${a.revisao?.por ? ` · revisada por ${esc(a.revisao.por)} em ${data(a.revisao.em)}` : ''}</p>
 ${a.situacao !== 'concluida' ? `<p>${selo(['erro', `Análise não concluída (${a.situacao})`])}</p>` : ''}
 
-<h2>O que pede atenção (${(a.alertas ?? []).length})</h2>
-${(a.alertas ?? []).length ? `<ul class="alertas">${a.alertas.map(x => `<li><strong>${esc(FONTES[x.fonte] ?? x.fonte)}:</strong> ${esc(x.mensagem)}</li>`).join('')}</ul>` : '<p>Nenhum alerta.</p>'}
+${alertasHtml}
 ${a.revisao?.nota ? `<p><strong>Nota da revisão:</strong> ${esc(a.revisao.nota)}</p>` : ''}
 
-${(a.decisoesIdentidade ?? []).length ? `<h2>Decisões de identidade</h2><ul class="alertas">${a.decisoesIdentidade.map(d => `<li>${data(d.em)} — ${esc(d.por)}: ${d.itens.map(i => esc({ titular: 'confirmou', homonimo: 'descartou como homônimo', pendente: 'desfez a confirmação de', descarte_desfeito: 'desfez um descarte' }[i.decisao] ?? i.decisao) + (i.numero ? ` ${esc(i.numero)}` : '')).join('; ')}. <em>${esc(d.nota)}</em></li>`).join('')}</ul>` : ''}
+${(a.decisoesIdentidade ?? []).length ? `<h2>Decisões de identidade</h2><ul class="alertas">${a.decisoesIdentidade.map(d => `<li>${data(d.em)} — ${esc(d.por)}: ${(d.itens ?? []).map(i => esc({ titular: 'confirmou', homonimo: 'descartou como homônimo', pendente: 'desfez a confirmação de', descarte_desfeito: 'desfez um descarte' }[i.decisao] ?? i.decisao) + (i.numero ? ` ${esc(i.numero)}` : '')).join('; ')}. <em>${esc(d.nota)}</em></li>`).join('')}</ul>` : ''}
 ${a.revisaoAnterior ? `<p class="meta">A revisão anterior (${esc(a.revisaoAnterior.situacao)}, por ${esc(a.revisaoAnterior.por)} em ${data(a.revisaoAnterior.em)}) foi reaberta por uma decisão de identidade posterior.</p>` : ''}
 
-<h2>Fontes consultadas</h2>
-<table>${fontes}</table>
+${fontes ? `<h2>Fontes consultadas</h2><table>${fontes}</table>` : ''}
 
 ${j ? `<p class="meta">${j.quantidade} processo(s)${aConferir ? `, ${aConferir} com identidade a conferir` : ''}${a.homonimosDescartados ? `; ${a.homonimosDescartados} descartado(s) como de homônimo` : ''}.${a.andamentos ? ` Andamentos: ${esc({ pendente: 'busca em andamento', concluido: 'completos', parcial: 'parciais (repetir a busca)', interrompido: 'busca interrompida (repetir)' }[a.andamentos.situacao] ?? a.andamentos.situacao)}.` : ''}${j.completo ? '' : ' A lista pode estar incompleta.'}</p>` : ''}
 ${j ? grupo('Processos em que o titular é réu', j.reu) + grupo('Processos em que o titular é autor', j.autor) + grupo('Outros processos', j.outros) : ''}

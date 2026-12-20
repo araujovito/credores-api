@@ -21,14 +21,35 @@ const soDigitos = n => String(n ?? '').replace(/\D/g, '')
 // ou colado. Cada grupo pode vir mascarado (***, XXX, ###). Não começa no meio
 // de um número maior (processo, protocolo).
 const RE_CPF = /(?<![\d*X#])(?<![\d*X#][.\-/])(\d{3}|[*X#]{3})[. ]?(\d{3}|[*X#]{3})[. ]?(\d{3}|[*X#]{3})(?: ?[-/] ?| )?(\d{2}|[*X#]{2})(?![\d*X#])/g
-// Entre o nome e o CPF só pode haver isto para valer como "o CPF desta pessoa":
-// qualquer outra palavra (outro nome, "EXECUTADO", "ADVOGADO") quebra a ligação.
-const LIGACAO = new Set(['CPF', 'MF', 'CPFMF', 'N', 'NO', 'NUMERO', 'SOB', 'O', 'A', 'INSCRITO', 'INSCRITA', 'PORTADOR', 'PORTADORA', 'DO', 'DA', 'DE'])
 const DISTANCIA = 60
-// Palavra colada antes do nome: se não for uma destas, o nome é parte de um nome maior ("ANA FULANA DE TAL").
-const ANTES = new Set(('AUTOR AUTORA REU RE EXEQUENTE EXECUTADO EXECUTADA REQUERENTE REQUERIDO REQUERIDA RECLAMANTE RECLAMADO RECLAMADA IMPETRANTE IMPETRADO IMPETRADA ' +
+// Entre o nome e o CPF só pode haver uma fórmula de qualificação ("inscrita no
+// CPF sob o nº", "portador do CPF/MF nº") ou pontuação. Outra palavra (outro
+// nome, "EXECUTADO", "ADVOGADO", um sobrenome a mais) ou um ponto final antes
+// de "CPF" quebram a ligação: o CPF é de outra pessoa ou de outra frase.
+function ligado(entre) {
+  const i = entre.search(/\bCPF\b/)
+  const antes = i < 0 ? entre : entre.slice(0, i), depois = i < 0 ? '' : entre.slice(i + 3)
+  if (/[.;]/.test(antes)) return false
+  const palavras = t => t.split(/[^A-Z0-9]+/).filter(Boolean)
+  if (!/^((INSCRITO|INSCRITA) NO|(PORTADOR|PORTADORA) DO|TITULAR DO)?$/.test(palavras(antes).join(' '))) return false
+  return palavras(depois).every(p => ['MF', 'SOB', 'O', 'N', 'NO', 'NUMERO', 'DE'].includes(p))
+}
+// Palavra colada antes do nome. Papel processual ("RÉU FULANO", "em face de
+// FULANO") não muda de quem é o nome; qualquer outra faz dele parte de um nome
+// maior ("ANA FULANA") ou o liga a outra pessoa ("filho de FULANO, CPF...").
+const PAPEIS = new Set(('AUTOR AUTORA REU RE EXEQUENTE EXECUTADO EXECUTADA REQUERENTE REQUERIDO REQUERIDA RECLAMANTE RECLAMADO RECLAMADA IMPETRANTE IMPETRADO IMPETRADA ' +
   'APELANTE APELADO APELADA AGRAVANTE AGRAVADO AGRAVADA EMBARGANTE EMBARGADO EMBARGADA RECORRENTE RECORRIDO RECORRIDA INTERESSADO INTERESSADA PARTE DEVEDOR DEVEDORA ' +
-  'CREDOR CREDORA INTIMADO INTIMADA SR SRA SENHOR SENHORA DE POR A O E DO DA AO PARA CONTRA FACE').split(' '))
+  'CREDOR CREDORA INTIMADO INTIMADA SR SRA SENHOR SENHORA FACE CONTRA').split(' '))
+const PARTICULAS = new Set(['DE', 'DA', 'DO', 'POR', 'A', 'O', 'AO', 'PARA'])
+function nomeIsolado(t, inicio) {
+  const antes = t.slice(Math.max(0, inicio - 60), inicio)
+  const m = antes.match(/([A-Z]+)[\s-]+$/)
+  if (!m) return true
+  if (PAPEIS.has(m[1])) return true
+  if (!PARTICULAS.has(m[1])) return false
+  const m2 = antes.slice(0, m.index).match(/([A-Z]+)[\s-]+$/)
+  return !m2 || PAPEIS.has(m2[1])
+}
 
 // Compara um CPF lido do texto (grupos, mascarados ou não) com o do titular.
 function compararCpf(grupos, cpf, original, antes) {
@@ -37,11 +58,12 @@ function compararCpf(grupos, cpf, original, antes) {
   if (!visiveis.length) return null
   if (visiveis.length === 4) {
     const d = grupos.join('')
-    if (d === cpf) return 'completo'
-    // Onze dígitos sem pontuação e sem "CPF" antes podem ser telefone ou protocolo
-    // (1 em 100 números ao acaso tem dígito verificador de CPF): não contam contra.
+    // Onze dígitos sem pontuação e sem "CPF" antes podem ser telefone, conta ou
+    // protocolo (1 em 100 números ao acaso tem dígito verificador de CPF): não
+    // contam, nem a favor nem contra.
     const marcado = /[.\-/]/.test(original) || /CPF[^A-Z0-9]{0,12}$/.test(antes)
-    return normalizarCpf(d) && marcado ? 'outro' : null
+    if (!marcado) return null
+    return d === cpf ? 'completo' : normalizarCpf(d) ? 'outro' : null
   }
   if (visiveis.length < 2) return null // *** .***.***-25: pouco para afirmar algo
   return visiveis.every(i => grupos[i] === doTitular[i]) ? 'parcial' : 'outro'
@@ -70,15 +92,13 @@ function sinaisNoTexto(textos, cpf, nomes) {
     }
     if (!achados.some(a => a.tipo === 'outro')) continue
     for (const p of padroes) {
+      let k = 0 // achados e ocorrências do nome vêm em ordem: um índice só, sem voltar ao início
       for (const m of t.matchAll(p)) {
-        const anterior = t.slice(Math.max(0, m.index - 30), m.index).match(/([A-Z]+) +$/)
-        if (anterior && !ANTES.has(anterior[1])) continue
         const depois = m.index + m[0].length
-        const primeiro = achados.find(a => a.pos >= depois && a.pos - depois <= DISTANCIA)
-        if (primeiro?.tipo !== 'outro') continue
-        // "FULANO DE TAL FILHO, CPF…", "FULANO x BELTRANO, CPF…", "FULANO, por seu advogado (CPF…)": o CPF é de outra pessoa.
-        const entre = t.slice(depois, primeiro.pos).split(/[^A-Z0-9]+/).filter(Boolean)
-        if (entre.every(palavra => LIGACAO.has(palavra))) outro = true
+        while (k < achados.length && achados[k].pos < depois) k++
+        const primeiro = achados[k]
+        if (!primeiro || primeiro.pos - depois > DISTANCIA || primeiro.tipo !== 'outro') continue
+        if (nomeIsolado(t, m.index) && ligado(t.slice(depois, primeiro.pos))) outro = true
       }
     }
   }
@@ -88,9 +108,9 @@ function sinaisNoTexto(textos, cpf, nomes) {
 // Para o texto que fica guardado: CPF completo que não é o do titular é de
 // terceiro e não precisa ficar.
 function ocultarCpfsDeTerceiros(texto, cpf) {
-  return String(texto ?? '').replace(/(?<!\d)(?<!\d[.\-/])\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)/g, m => {
-    const d = soDigitos(m)
-    return d === cpf || !normalizarCpf(d) ? m : '[CPF omitido]'
+  return String(texto ?? '').replace(RE_CPF, (m, a, b, c, d, pos, tudo) => {
+    const tipo = compararCpf([a, b, c, d], cpf, m, tudo.slice(Math.max(0, pos - 16), pos).toUpperCase())
+    return tipo === 'outro' && /^\d/.test(a) && /^\d/.test(d) ? '[CPF omitido]' : m
   })
 }
 

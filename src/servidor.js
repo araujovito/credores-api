@@ -88,7 +88,8 @@ function criarServidor({ servico, config, log = console }) {
     const url = new URL(req.url, 'http://local')
     let operador = '-'
     // Número de processo na URL não vai para o log (ligado a um titular, é dado pessoal).
-    const caminhoLog = url.pathname.replace(/^(\/v1\/processos\/).+/, '$1…')
+    // Caminho que não é rota conhecida também não vai inteiro: pode ser um CPF digitado na URL por engano.
+    const caminhoLog = url.pathname === '/saude' || ROTAS.some(r => r.regex.test(url.pathname)) ? url.pathname.replace(/^(\/v1\/processos\/).+/, '$1…') : '(rota inexistente)'
     res.on('finish', () => log.info?.(`${new Date().toISOString()} ${req.method} ${caminhoLog} ${res.statusCode} ${Date.now() - inicio}ms operador=${operador} req=${idRequisicao}`))
 
     try {
@@ -127,7 +128,7 @@ function criarServidor({ servico, config, log = console }) {
         const dados = Buffer.from(r.html)
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8', 'content-length': dados.length, 'cache-control': 'no-store',
-          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'", 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
         })
         return res.end(dados)
       }

@@ -288,7 +288,7 @@ test('publicações do processo: lê as páginas seguintes e avisa quando não l
     paginas.push(pagina)
     const quantos = pagina < 3 ? 100 : 7
     res.setHeader('content-type', 'application/json')
-    res.end(JSON.stringify({ count: 207, items: Array.from({ length: quantos }, () => ({ ...publicacao(N, 'TJRJ', [['MARINA EXEMPLO', 'A']]), texto: 'Cite-se.', ativo: true })) }))
+    res.end(JSON.stringify({ count: 207, items: Array.from({ length: quantos }, (_, i) => ({ ...publicacao(N, 'TJRJ', [['MARINA EXEMPLO', 'A']]), id: pagina * 1000 + i, texto: 'Cite-se.', ativo: true })) }))
   })
   const url = await ouvir(s)
   try {
@@ -316,4 +316,29 @@ test('RJ: cadastro de improbidade do CNJ (CNIA) entra como certidão quando conf
     const codigos = consolidar({ judicial: { situacao: 'ok', dados: r.dados } }, 'Marina Exemplo').alertas.map(x => x.codigo)
     assert.ok(codigos.includes('improbidade') && !codigos.includes('acao_trabalhista'))
   } finally { await fechar(f.s) }
+})
+
+test('publicações do processo: página repetida não conta duas vezes; total informado decide se leu tudo', async () => {
+  const N = cnj('0100234', '2024', '8', '19', '0001')
+  let modo = 'ignora-pagina', pedidos = 0
+  const s = http.createServer((req, res) => {
+    pedidos++
+    const pagina = Number(new URL(req.url, 'http://x').searchParams.get('pagina') || 1)
+    const item = i => ({ ...publicacao(N, 'TJRJ', [['MARINA EXEMPLO', 'A']]), id: i, texto: `Despacho ${i}`, ativo: true })
+    res.setHeader('content-type', 'application/json')
+    // Servidor que ignora "pagina" devolve sempre os mesmos 100; o outro entrega 50 por página de 150.
+    res.end(JSON.stringify(modo === 'ignora-pagina' ? { count: 300, items: Array.from({ length: 100 }, (_, i) => item(i)) }
+      : { count: 150, items: Array.from({ length: pagina <= 3 ? 50 : 0 }, (_, i) => item(pagina * 100 + i)) }))
+  })
+  const url = await ouvir(s)
+  try {
+    let r = await criarDjen({ DJEN_URL: url }).publicacoesDoProcesso(digitos(N), { maximo: 5 })
+    assert.equal(r.total, 100, 'repetidas não contam')
+    assert.equal(new Set(r.publicacoes.map(p => p.texto)).size, 5)
+    assert.equal(pedidos, 2, 'para quando a página não traz nada novo')
+    modo = 'cinquenta'
+    r = await criarDjen({ DJEN_URL: url }).publicacoesDoProcesso(digitos(N))
+    assert.equal(r.total, 150)
+    assert.equal(r.totalParcial, undefined)
+  } finally { await fechar(s) }
 })

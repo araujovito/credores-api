@@ -62,7 +62,7 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
       const chave = `${p.numeroCnj}|${normalizarNome(p.polo)}`
       if (vistos.has(chave)) continue
       vistos.add(chave)
-      const identidade = identidades[p.numeroCnj]
+      const identidade = Object.hasOwn(identidades, p.numeroCnj) ? identidades[p.numeroCnj] : undefined
       // CPF do titular no texto do processo, ou conferência de uma pessoa, encerram a dúvida.
       const resolvida = identidade?.sinais.some(s => ['cpf_no_texto', 'conferido_na_revisao', 'declarado_pelo_titular'].includes(s)) ||
         (p.identificadoPor === 'nome' && identidade?.sinais.includes('identificado_por_cpf')) // o mesmo número também veio pelo CPF
@@ -92,7 +92,8 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
     if (naoDeclarados) alerta('judicial', 'processo_nao_declarado', `${naoDeclarados} processo(s) encontrado(s) não constam da lista declarada pelo titular: omissão ou homônimo, conferir.`)
     if (soDeclarados) alerta('judicial', 'declarado_nao_encontrado', `${soDeclarados} processo(s) declarado(s) pelo titular não apareceram em nenhuma busca: entraram pela declaração, e a cobertura das buscas é incompleta para este titular.`)
     // Nome com até duas palavras (fora de/da/dos) é compartilhado por muita gente.
-    if (porNome && chaveNome(nomeAutorizado).split(' ').length <= 2) alerta('judicial', 'nome_curto', 'O nome do titular tem só duas palavras: na busca pelo nome, a chance de homônimo é alta.')
+    // Vale o nome mais longo entre os usados na busca (o do termo e o da Receita).
+    if (porNome && Math.max(...[nomeAutorizado, nomeReferencia].map(n => chaveNome(n).split(' ').filter(Boolean).length)) <= 2) alerta('judicial', 'nome_curto', 'O nome do titular tem até duas palavras: na busca pelo nome, a chance de homônimo é alta.')
     if (homonimosProvaveis) alerta('judicial', 'homonimo_provavel', `${homonimosProvaveis} processo(s) trazem, junto do nome, o CPF de outra pessoa: indício de homônimo. Ler a publicação antes de decidir.`)
     const cobrancas = grupos.reu.filter(p => COBRANCA.test(normalizarNome(p.classe)))
     if (cobrancas.length) alerta('judicial', 'reu_em_cobranca', `${cobrancas.length} processo(s) em que o titular é réu em cobrança, execução ou despejo: conferir valor e situação.`)

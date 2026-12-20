@@ -168,3 +168,19 @@ test('comando analisar: registra o termo, executa, espera os andamentos e salva 
     fs.rmSync(pasta, { recursive: true, force: true })
   }
 })
+
+test('log de acesso: caminho que não é rota conhecida não é gravado (pode ser um CPF na URL)', async () => {
+  const linhas = []
+  const { config, servico } = montar()
+  const servidor = criarServidor({ servico, config, log: { info: l => linhas.push(l) } })
+  const base = await ouvir(servidor)
+  try {
+    const cab = { authorization: `Bearer ${CHAVE_API}`, 'x-operador': 'ana' }
+    await fetch(base + '/v1/titulares/52998224725', { headers: cab })
+    await fetch(base + '/v1/fontes', { headers: cab })
+    await fetch(base + '/v1/processos/0001234-38.2025.8.19.0001', { headers: cab })
+    const tudo = linhas.join('\n')
+    assert.ok(!tudo.includes('52998224725') && !tudo.includes('0001234'))
+    assert.ok(tudo.includes('(rota inexistente) 404') && tudo.includes('/v1/fontes 200') && tudo.includes('/v1/processos/…'))
+  } finally { await fechar(servidor) }
+})

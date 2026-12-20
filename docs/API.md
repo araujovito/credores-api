@@ -122,7 +122,7 @@ Fonte `judicial` com `FONTE_JUDICIAL=processos-rj` (construção própria, RJ): 
 
 Uma parte que falha não derruba as outras: sai `completo: false` e o alerta `tribunal_nao_consultado`. Certidão do TRT1 positiva gera `acao_trabalhista`; a lista dos processos trabalhistas vem pelo nome quando `TRT1` está em `PROCESSOS_RJ_DJEN` (ver docs/JURIDICO.md, item 15). O certificado do TRT1 vem como documento da análise.
 
-Códigos de alerta: `improbidade`, `divida_ativa_estadual`, `homonimo_provavel`, `processo_nao_declarado`, `declarado_nao_encontrado`, `nome_curto`, `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `tribunal_nao_consultado`, `acao_trabalhista`, `reu_em_cobranca`, `somente_autor`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`, `certidao_nao_emitida`, `comprovante_ausente`, `titular_falecido`, `divida_ativa_uniao`, `debito_trabalhista`, `consulta_parcial`.
+Códigos de alerta: `declarados_nao_analisados`, `improbidade`, `divida_ativa_estadual`, `homonimo_provavel`, `processo_nao_declarado`, `declarado_nao_encontrado`, `nome_curto`, `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `tribunal_nao_consultado`, `acao_trabalhista`, `reu_em_cobranca`, `somente_autor`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`, `certidao_nao_emitida`, `comprovante_ausente`, `titular_falecido`, `divida_ativa_uniao`, `debito_trabalhista`, `consulta_parcial`.
 
 Na fonte criminal, `dados.resultado` pode ser `nada_consta`, `consta` ou `nao_emitida`. `nao_emitida` significa só que a certidão não saiu online, não que exista registro.
 
@@ -180,7 +180,9 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 - `advogado_em_comum` não conta quando os dois processos têm a mesma parte contrária (o advogado pode ser dela: o DJEN não diz de qual parte é cada advogado).
 - Nenhum sinal além de `confirmado` é prova. Muitas decisões não trazem CPF.
 - **Processos declarados pelo titular.** No registro da autorização, o campo opcional `processosDeclarados` (até 50 números CNJ) guarda o que o próprio titular declarou no termo. Na análise: o declarado que as buscas acharem fica `confirmado`; o declarado que nenhuma busca achar **entra assim mesmo** (`identificadoPor: "declaracao"`, alerta `declarado_nao_encontrado`) e ganha andamentos e publicações; o que for achado fora da lista sai com `naoDeclarado: true` e alerta `processo_nao_declarado` (omissão ou homônimo). Processo declarado não pode ser descartado como homônimo (409 `declarado_pelo_titular`).
-- Alerta `nome_curto`: houve busca pelo nome e o nome do titular tem só duas palavras (fora de/da/dos): chance alta de homônimo.
+- Alerta `nome_curto`: houve busca pelo nome e o nome mais longo do titular (termo ou Receita) tem até duas palavras, fora de/da/dos: chance alta de homônimo.
+- `processosDeclarados` aceita qualquer número CNJ com dígito verificador correto, inclusive de tribunal que o DataJud não cobre (STF): esse entra na análise sem andamentos. Se a consulta judicial falhar, sai o alerta `declarados_nao_analisados`.
+- A repetição de andamentos consulta primeiro quem nunca foi consultado e encerra a rodada depois de três erros seguidos da mesma fonte.
 
 **Relatório para leitura** — `GET /v1/analises/{id}/relatorio`
 
@@ -198,7 +200,7 @@ Devolve a mesma análise como uma página HTML (sem script e sem recurso externo
 - `titular`: o processo passa a `confirmado`.
 - `pendente`: desfaz uma confirmação manual; aplicado a um número já descartado, desfaz o descarte (a próxima análise traz o processo de volta).
 - `homonimo`: o processo é **apagado na hora**, porque é dado de outra pessoa: desta análise, das **outras análises e do monitoramento do mesmo titular**. Fica a contagem em `homonimosDescartados`, o HMAC do número (para a próxima análise não trazê-lo de volta) e, na auditoria, a decisão com a conclusão e os sinais que o processo tinha. As cópias de segurança anteriores ainda o contêm até expirarem (`BACKUP_MANTER_DIAS`).
-- Só se descarta o que **não está confirmado**: 409 `identificado_por_cpf`, 409 `declarado_pelo_titular`, 409 `identidade_confirmada` (CPF do titular no texto, ou confirmado na revisão: neste caso, desfazer com `pendente` antes).
+- Só se descarta o que **não está confirmado**: 409 `identificado_por_cpf`, 409 `declarado_pelo_titular`, 409 `identidade_confirmada` (CPF do titular no texto, ou confirmado na revisão: neste caso, desfazer com `pendente` antes). A confirmação vale **em qualquer análise do titular**: se outra análise dele achou o processo pelo CPF, ou nela ele está declarado ou conferido, o descarte é recusado. 409 `conferencia_incompleta` se a conferência pelo DJEN ainda não leu o processo (repetir `POST …/andamentos`). Nas outras análises afetadas ficam o registro da decisão, a revisão reaberta e uma linha de auditoria.
 - Mesma regra da revisão: 403 `revisor_igual_executor` para quem executou ou repetiu a execução da análise. Se a análise já estava revisada, a revisão **volta a `pendente`** e a anterior fica em `revisaoAnterior`.
 - 409 `em_andamento` (busca de andamentos rodando), 409 `sem_decisao`, 400 `processo_nao_encontrado` / `numero_invalido` / `numero_repetido`. Tudo ou nada: um item recusado não aplica os outros.
 - No pedido de acesso do titular (`POST /v1/titulares/acesso`), processo ainda não confirmado vai sem partes, advogados e texto das decisões (`terceirosOmitidos: true`): pode ser de um homônimo.

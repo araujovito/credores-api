@@ -44,6 +44,15 @@ function indiceTribunal(j, tr) {
 
 // Aceita o número com ou sem pontuação. Confere o dígito verificador (módulo 97)
 // antes de gastar uma chamada lenta com número digitado errado.
+// Formato e dígito verificador, sem exigir que o tribunal esteja no DataJud
+// (serve para número de STF, CNJ etc. declarado pelo titular).
+function numeroCnjValido(entrada) {
+  const d = typeof entrada === 'string' ? entrada.replace(/[\s.-]/g, '') : ''
+  if (!/^\d{20}$/.test(d)) return null
+  if (98n - (BigInt(d.slice(0, 7) + d.slice(9) + '00') % 97n) !== BigInt(d.slice(7, 9))) return null
+  return { digitos: d, formatado: `${d.slice(0, 7)}-${d.slice(7, 9)}.${d.slice(9, 13)}.${d[13]}.${d.slice(14, 16)}.${d.slice(16)}` }
+}
+
 function analisarNumeroCnj(entrada) {
   const digitos = typeof entrada === 'string' ? entrada.replace(/[\s.-]/g, '') : ''
   if (!/^\d{20}$/.test(digitos)) return { erro: 'O número CNJ tem 20 dígitos (NNNNNNN-DD.AAAA.J.TR.OOOO).' }
@@ -172,4 +181,4 @@ function criarDatajud(env = {}) {
   }
 }
 
-module.exports = { criarDatajud, analisarNumeroCnj, indiceTribunal, situacaoEstimada, resumirProcesso, CHAVE_PUBLICA }
+module.exports = { criarDatajud, analisarNumeroCnj, numeroCnjValido, indiceTribunal, situacaoEstimada, resumirProcesso, CHAVE_PUBLICA }

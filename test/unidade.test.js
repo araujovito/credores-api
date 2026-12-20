@@ -143,6 +143,13 @@ test('relatório: texto de terceiros sai escapado; processos, identidade e publi
   for (const trecho of [N, 'Provável homônimo', 'CPF de outra pessoa junto do nome', 'Ativo', '01/03/2025', 'BANCO &quot;X&quot; S.A.', 'JULGO &lt;/pre&gt;', 'texto cortado', 'certidão negativa', 'Falhou: tempo_esgotado', 'A lista pode estar incompleta', 'descartou como homônimo; confirmou ' + N, 'foi reaberta']) {
     assert.ok(html.includes(trecho), `faltou: ${trecho}`)
   }
-  // Análise sem fonte judicial e sem resultado não quebra.
-  assert.ok(relatorioHtml({ id: 'a2', titular: {}, situacao: 'interrompida', revisao: {} }).includes('não concluída'))
+  // Análise não concluída: sem "nenhum alerta" nem tabela de fontes vazia.
+  const incompleta = relatorioHtml({ id: 'a2', titular: {}, situacao: 'interrompida', revisao: {} })
+  assert.ok(incompleta.includes('não concluída') && !incompleta.includes('Nenhum alerta') && !incompleta.includes('Fontes consultadas'))
+  // Número sem máscara no resumo casa com os andamentos (gravados com máscara); valores inesperados não quebram nem viram marcação.
+  const semMascara = relatorioHtml({ id: 'a3', titular: {}, situacao: 'concluida', revisao: {}, alertas: [], fontes: {},
+    resumo: { judicial: { completo: true, quantidade: 1, autor: [], outros: [], reu: [{ numeroCnj: N.replace(/\D/g, ''), polo: 'Réu' }] } },
+    andamentos: { situacao: 'concluido', processos: { [N]: { situacao: 'toString', identidade: { conclusao: 'constructor', sinais: [] }, totalPublicacoes: '<b>9</b>', publicacoes: [{ data: '2026-12-01', texto: 'x' }] } } },
+    decisoesIdentidade: [{ em: '2026-12-20T11:00:00.000Z', por: 'op2', nota: 'n' }] })
+  assert.ok(!semMascara.includes('ainda não consultada') && !semMascara.includes('<b>9</b>'))
 })

@@ -44,7 +44,8 @@ function semBlocos(s, tag) {
     if (ini < 0) return saida + s.slice(pos)
     const fim = baixo.indexOf(`</${tag}`, ini)
     saida += s.slice(pos, ini) + ' '
-    if (fim < 0) return saida
+    // Sem fechamento: sai só a abertura; o texto que vem depois continua valendo.
+    if (fim < 0) { pos = ini + tag.length + 1; continue }
     const fecha = baixo.indexOf('>', fim)
     pos = fecha < 0 ? s.length : fecha + 1
   }
@@ -130,7 +131,7 @@ function criarDjen(env = {}) {
     if (!/^\d{20}$/.test(digitos)) throw new ErroFonte('numero_invalido')
     // Processo longo passa de 100 publicações: lê até maxPaginas páginas (as
     // mais recentes vêm primeiro); `completo` diz se leu todas.
-    const brutos = []
+    const brutos = [], vistos = new Set()
     let completo = false
     for (let pagina = 1; pagina <= maxPaginas; pagina++) {
       const url = new URL('/api/v1/comunicacao', base)
@@ -139,8 +140,17 @@ function criarDjen(env = {}) {
       if (pagina > 1) url.searchParams.set('pagina', String(pagina))
       const j = await lerJson(await requisitar(url, { cabecalhos: { 'user-agent': 'credores-api/1.0' }, signal }))
       if (!Array.isArray(j?.items)) throw new ErroFonte('resposta_invalida')
-      brutos.push(...j.items)
-      if (j.items.length < 100) { completo = true; break }
+      // Página repetida (servidor que ignora a paginação) não conta duas vezes.
+      let novos = 0
+      for (const i of j.items) {
+        const chave = i && typeof i === 'object' ? String(i.id ?? i.hash ?? `${i.data_disponibilizacao}|${i.tipoDocumento}|${String(i.texto ?? '').length}|${String(i.texto ?? '').slice(0, 200)}`) : null
+        if (chave === null || vistos.has(chave)) continue
+        vistos.add(chave); brutos.push(i); novos++
+      }
+      const total = Number.isInteger(j.count) ? j.count : null
+      // Leu tudo: página vazia ou só repetida, ou já tem o total informado (o total trava em 10.000).
+      if (!novos || (total !== null && total < 10000 && brutos.length >= total)) { completo = true; break }
+      if (total === null && j.items.length < 100) { completo = true; break }
     }
     // A busca pode trazer parecidos: ficam só as do número exato e não canceladas.
     const itens = brutos.filter(i => i && typeof i === 'object' && String(i.numero_processo ?? '').replace(/\D/g, '') === digitos && i.ativo !== false)

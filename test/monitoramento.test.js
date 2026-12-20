@@ -529,3 +529,91 @@ test('monitoramento: publicação nova no diário vira novidade com o texto; fal
   ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
   assert.equal(v.comNovidade, 0)
 })
+
+test('identidade (rodada 2): confirmado em outra análise barra o descarte; outras análises ficam com rastro; declarados', async () => {
+  const dj = datajudFalso()
+  let lista = [
+    { numeroCnj: POR_NOME.replace(/\D/g, ''), polo: 'Autor', classe: 'Procedimento', situacao: 'Ativo', identificadoPor: 'nome' },
+    { numeroCnj: OUTRO, polo: 'Réu', classe: 'Cobrança', situacao: 'Ativo', identificadoPor: 'nome' },
+  ]
+  let falhaJudicial = false
+  const judicial = { nome: 'fixo', consultar: async () => { if (falhaJudicial) throw new ErroFonte('http_500'); return { dados: { completo: true, processos: lista }, custoCentavos: 0 } } }
+  const ctx = montar({ datajud: dj, fornecedores: { judicial } })
+  const analisar = async autId => { const x = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: autId, fontes: ['judicial'] }); await ctx.servico.aguardarSegundoPlano(); return x }
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  // Segunda autorização declara o processo (com máscara; o fornecedor devolve sem): não duplica.
+  const STF = cnj('0000001', '2024', '1', '00', '0000')
+  const aut2 = ctx.servico.registrarAutorizacao('op1', autorizacaoValida({ processosDeclarados: [POR_NOME, STF] }))
+  assert.deepEqual(aut2.processosDeclarados, [POR_NOME, STF], 'tribunal fora do DataJud pode ser declarado')
+  const a = await analisar(aut.id)
+  const b = await analisar(aut2.id)
+  assert.equal(b.resumo.judicial.quantidade, 3, 'declarado achado pelo nome não entra duas vezes; o do STF entra pela declaração')
+  assert.deepEqual(b.alertas.filter(x => x.codigo === 'declarado_nao_encontrado').length, 1)
+
+  const decidir = (analiseId, decisoes, op = 'op2') => ctx.servico.decidirIdentidade(op, analiseId, { nota: 'Conferência de identidade', decisoes })
+  // Em A o processo não tem sinal; em B está declarado: descartar por A é recusado e nada muda.
+  assert.throws(() => decidir(a.id, [{ numero: POR_NOME, decisao: 'homonimo' }]), e => e.codigo === 'identidade_confirmada')
+  // Conferido em B por uma pessoa: descartar por A também é recusado.
+  decidir(b.id, [{ numero: OUTRO, decisao: 'titular' }])
+  assert.throws(() => decidir(a.id, [{ numero: OUTRO, decisao: 'homonimo' }], 'op3'), e => e.codigo === 'identidade_confirmada')
+  assert.equal(ctx.servico.obterAnalise('op1', b.id).resumo.judicial.quantidade, 3)
+  // Desfeita a confirmação, o descarte por A alcança B com rastro próprio.
+  decidir(b.id, [{ numero: OUTRO, decisao: 'pendente' }])
+  ctx.servico.revisarAnalise('op2', b.id, { decisao: 'conferida', nota: 'ok' })
+  decidir(a.id, [{ numero: OUTRO, decisao: 'homonimo' }], 'op3')
+  const depois = ctx.servico.obterAnalise('op1', b.id)
+  assert.equal(depois.resumo.judicial.quantidade, 2)
+  assert.equal(depois.revisao.situacao, 'pendente', 'a outra análise também volta a pendente')
+  assert.equal(depois.decisoesIdentidade.at(-1).itens[0].decididoEmOutraAnalise, true)
+  assert.equal(ctx.db.prepare("select count(*) n from auditoria where acao = 'analise.identidade_decidida' and alvo = ?").get(b.id).n, 3)
+
+  // Lembrança de descarte não esconde processo que depois vem pelo CPF, e é apagada.
+  lista = [{ numeroCnj: OUTRO, polo: 'Réu', classe: 'Cobrança', situacao: 'Ativo', identificadoPor: 'cpf' }]
+  const c = await analisar(aut.id)
+  assert.equal(c.resumo.judicial.quantidade, 1)
+  assert.equal(c.homonimosDescartados, undefined)
+  assert.equal(ctx.db.prepare('select count(*) n from homonimos_descartados').get().n, 0)
+
+  // Fonte judicial fora: os declarados não foram analisados, e isso aparece.
+  falhaJudicial = true
+  const d = await analisar(aut2.id)
+  assert.ok(d.alertas.some(x => x.codigo === 'declarados_nao_analisados'))
+
+  // Número com nome de propriedade interna não derruba a análise nem a deixa presa.
+  falhaJudicial = false
+  lista = [{ numeroCnj: 'constructor', polo: 'Réu', situacao: 'Ativo', identificadoPor: 'nome' }]
+  const e = await analisar(aut.id)
+  assert.equal(e.situacao, 'concluida')
+  assert.equal(e.resumo.judicial.reu[0].revisarIdentidade, true)
+
+  // Revogação com eliminação, sem outra autorização vigente: a lembrança sai junto.
+  lista = [{ numeroCnj: OUTRO, polo: 'Réu', classe: 'Cobrança', situacao: 'Ativo', identificadoPor: 'nome' }, { numeroCnj: POR_CPF, polo: 'Réu', situacao: 'Ativo', identificadoPor: 'nome' }]
+  const f = await analisar(aut.id)
+  assert.throws(() => decidir(f.id, [{ numero: OUTRO, decisao: 'homonimo' }]), x => x.codigo === 'identidade_confirmada', 'uma análise anterior achou este pelo CPF')
+  decidir(f.id, [{ numero: POR_CPF, decisao: 'homonimo' }])
+  assert.equal(ctx.db.prepare('select count(*) n from homonimos_descartados').get().n, 1)
+  ctx.servico.revogarAutorizacao('admin', aut.id, { eliminarAnalises: true })
+  assert.equal(ctx.db.prepare('select count(*) n from homonimos_descartados').get().n, 1, 'ainda há a outra autorização do titular')
+  ctx.servico.revogarAutorizacao('admin', aut2.id, { eliminarAnalises: true })
+  assert.equal(ctx.db.prepare('select count(*) n from homonimos_descartados').get().n, 0)
+})
+
+test('andamentos (rodada 2): quem nunca foi consultado vem antes de quem falhou; três erros seguidos encerram a rodada', async () => {
+  const dj = datajudFalso()
+  const numeros = Array.from({ length: 5 }, (_, i) => cnj(String(5002000 + i), '2025', '8', '19', '0001'))
+  const judicial = { nome: 'fixo', consultar: async () => ({ dados: { completo: true, processos: numeros.map(n => ({ numeroCnj: n, polo: 'Réu', situacao: 'Ativo', identificadoPor: 'cpf' })) }, custoCentavos: 0 }) }
+  const original = dj.consultar
+  const ruins = new Set(numeros.slice(0, 3))
+  dj.consultar = async n => { if (ruins.has(n.formatado)) throw new ErroFonte('http_500'); return original(n) }
+  const ctx = montar({ datajud: dj, env: { ANDAMENTOS_MAX_POR_ANALISE: '3' }, fornecedores: { judicial } })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const a = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  await ctx.servico.aguardarSegundoPlano()
+  let c = ctx.servico.obterAnalise('op1', a.id)
+  assert.deepEqual([c.andamentos.resumo.falhas, c.andamentos.resumo.naoConsultados], [3, 2])
+  ctx.servico.atualizarAndamentos('op1', a.id)
+  await ctx.servico.aguardarSegundoPlano()
+  c = ctx.servico.obterAnalise('op1', a.id)
+  assert.equal(c.andamentos.resumo.naoConsultados, 0, 'os dois que faltavam foram consultados antes de repetir os que falham')
+  assert.equal(c.andamentos.situacao, 'parcial')
+})

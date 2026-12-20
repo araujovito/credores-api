@@ -291,3 +291,29 @@ test('texto de publicação: limpeza linear, entidades uma vez só, sem marcaç�
   assert.equal(ocultarCpfsDeTerceiros('AUTOR CPF 529.982.247-25 RÉU CPF 111.444.777-35 proc 0001234-38.2025.8.19.0001', '52998224725'),
     'AUTOR CPF 529.982.247-25 RÉU CPF [CPF omitido] proc 0001234-38.2025.8.19.0001')
 })
+
+test('identidade (rodada 2): contextos em que o CPF depois do nome é de outra pessoa; número sem marca não confirma', () => {
+  const { sinaisNoTexto, ocultarCpfsDeTerceiros } = require('../src/identidade')
+  const { limparTexto } = require('../src/djen')
+  const cpf = '52998224725'
+  const s = t => sinaisNoTexto([t], cpf, ['Marina Exemplo'])
+  for (const t of ['JOAO SOUZA, filho de MARINA EXEMPLO, CPF 111.444.777-35', 'CARLOS LIMA, curador de MARINA EXEMPLO, CPF 111.444.777-35', 'MARINA EXEMPLO. CPF 111.444.777-35 do executado',
+    'ANA\nMARINA EXEMPLO, CPF 111.444.777-35', 'ANA-MARINA EXEMPLO, CPF 111.444.777-35', 'MARINA EXEMPLO DO O, CPF 111.444.777-35', 'MARINA EXEMPLO e outro, CPF 111.444.777-35']) {
+    assert.equal(s(t).outroCpfJuntoAoNome, false, t)
+  }
+  for (const t of ['RÉ: MARINA EXEMPLO, CPF 111.444.777-35', 'em face de MARINA EXEMPLO (CPF/MF nº 111.444.777-35)', 'a executada MARINA EXEMPLO, portadora do CPF 111.444.777-35', 'MARINA EXEMPLO - CPF: 111.444.777-35']) {
+    assert.equal(s(t).outroCpfJuntoAoNome, true, t)
+  }
+  // Onze dígitos iguais ao CPF do titular, mas sem pontuação nem "CPF" antes: pode ser protocolo ou conta.
+  for (const t of ['protocolo 52998224725', 'conta 529 982 247 25']) assert.equal(s(t).cpfNoTexto, null, t)
+  assert.equal(s('CPF 52998224725').cpfNoTexto, 'completo')
+  // CPF de terceiro é ocultado em qualquer formato pontuado.
+  assert.equal(ocultarCpfsDeTerceiros('a 111.444.777/35 b 111.444.777 - 35 c 111.444.777-35 d CPF 11144477735 e 529.982.247-25 f tel 11144477735', cpf),
+    'a [CPF omitido] b [CPF omitido] c [CPF omitido] d CPF [CPF omitido] e 529.982.247-25 f tel 11144477735')
+  // <script sem fechamento não apaga o resto do texto.
+  assert.equal(limparTexto('Antes <script nunca fecha. AUTOR: MARINA, CPF 529.982.247-25'), 'Antes nunca fecha. AUTOR: MARINA, CPF 529.982.247-25')
+  // Muitas ocorrências do nome e de CPFs: tempo linear.
+  const inicio = Date.now()
+  s(('***.444.777-** ' + 'A MARINA EXEMPLO '.repeat(3)).repeat(4000))
+  assert.ok(Date.now() - inicio < 1500)
+})
