@@ -342,3 +342,42 @@ test('publicações do processo: página repetida não conta duas vezes; total i
     assert.equal(r.totalParcial, undefined)
   } finally { await fechar(s) }
 })
+
+test('RJ: listas do TCU pelo CPF; resposta com registro de outra pessoa (filtro ignorado) é recusada', async () => {
+  const CPF_T = '52998224725'
+  let modo = 'nada'
+  const pedidos = []
+  const tcu = http.createServer((req, res) => {
+    let corpo = ''
+    req.on('data', c => { corpo += c })
+    req.on('end', () => {
+      pedidos.push({ metodo: req.method, caminho: req.url, corpo: JSON.parse(corpo) })
+      res.setHeader('content-type', 'application/json')
+      const meu = { nome: 'MARINA EXEMPLO', numeroRegistro: '529.982.247-25', numeroAcordaoFormatado: '1/2024-PL' }
+      if (modo === 'consta' && req.url.endsWith('responsaveis-contas-irregulares')) return res.end(JSON.stringify([meu, meu]))
+      // Como o serviço real faz quando não reconhece o filtro: devolve a lista inteira.
+      if (modo === 'lista-inteira' && req.url.endsWith('responsaveis-inabilitados')) return res.end(JSON.stringify([meu, { nome: 'OUTRA PESSOA', numeroRegistro: '111.444.777-35' }]))
+      res.end('[]')
+    })
+  })
+  const f = falso()
+  const [url, urlTcu] = [await ouvir(f.s), await ouvir(tcu)]
+  try {
+    const a = processosRj.criar({ env: { ...env(url), TCU_URL: urlTcu, PROCESSOS_RJ_CPF: 'TJRJ,TCU', PROCESSOS_RJ_DJEN: '' } })
+    const consultar = async () => validarResposta('judicial', await a.consultar({ cpf: CPF_T, nome: 'Marina Exemplo' }), 1e6)
+    let r = await consultar()
+    assert.deepEqual(r.dados.cobertura.find(c => c.tribunal === 'TCU'), { tribunal: 'TCU', meio: 'certidao', situacao: 'ok', certidao: { consta: false }, quantidade: 0 })
+    assert.equal(pedidos.length, 4)
+    assert.ok(pedidos.every(p => p.metodo === 'POST' && p.corpo.cpf === CPF_T && Object.keys(p.corpo).length === 1), 'o CPF nunca vai vazio: sem filtro o serviço devolve a lista inteira')
+    assert.equal(r.custoCentavos, 26, 'o TCU não tem custo')
+    modo = 'consta'
+    r = await consultar()
+    assert.deepEqual(r.dados.cobertura.find(c => c.tribunal === 'TCU'), { tribunal: 'TCU', meio: 'certidao', situacao: 'ok', certidao: { consta: true, listas: ['contasIrregulares'] }, quantidade: 2 })
+    const alertas = consolidar({ judicial: { situacao: 'ok', dados: r.dados } }, 'Marina Exemplo').alertas
+    assert.ok(alertas.some(x => x.codigo === 'sancao_tcu' && x.mensagem.includes('contas julgadas irregulares')) && !alertas.some(x => x.codigo === 'acao_trabalhista'))
+    modo = 'lista-inteira'
+    r = await consultar()
+    assert.deepEqual(r.dados.cobertura.find(c => c.tribunal === 'TCU'), { tribunal: 'TCU', meio: 'certidao', situacao: 'falha', erro: 'resposta_invalida' })
+    assert.equal(r.dados.completo, false)
+  } finally { await fechar(f.s); await fechar(tcu) }
+})

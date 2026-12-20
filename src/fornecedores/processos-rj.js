@@ -8,6 +8,11 @@
 //     TRT1  tribunal/trt1/ceat             só a certidão: "tem ou não tem ação"; não traz a lista
 //                                          (para a lista, inclua TRT1 na busca pelo nome)
 //
+//   Opcionais, pelo CPF, como "consta / não consta":
+//     CNIA  cnj/improbidade (Infosimples)  cadastro de improbidade e inelegibilidade do CNJ
+//     TCU   webservice público do TCU      inabilitados, inidôneos, contas irregulares e contas
+//                                          irregulares com implicação eleitoral (gratuito, sem chave)
+//
 //   Pelo nome (DJEN, gratuito; desligado por padrão):
 //     TJRJ e TRE-RJ                        processos com publicação no diário, inclusive
 //                                          os dos sistemas antigos do TJRJ; exige conferir homônimo
@@ -25,6 +30,9 @@ const { criarCliente, isoDeBr, somaCustos } = require('./infosimples')
 const { ErroFonte } = require('./contrato')
 const { criarDjen, exigirTribunaisPermitidos } = require('../djen')
 const { chaveNome } = require('../cpf')
+const { requisitarJson, exigirUrlSegura } = require('./http')
+
+const LISTAS_TCU = { inabilitados: 'responsaveis-inabilitados', inidoneos: 'responsaveis-inidoneos', contasIrregulares: 'responsaveis-contas-irregulares', finsEleitorais: 'responsaveis-fins-eleitorais' }
 
 const SERVICOS_CPF = {
   TJRJ: { servico: 'tribunal/tjrj/processo-eproc', lista: 'lista_processos' },
@@ -72,7 +80,7 @@ function listaConfigurada(valor, padrao) {
 
 function criar({ env }) {
   const porCpf = listaConfigurada(env.PROCESSOS_RJ_CPF, ['TJRJ', 'TRF2', 'TRT1'])
-  for (const t of porCpf) if (!SERVICOS_CPF[t] && !['TRT1', 'CNIA'].includes(t)) throw new Error(`PROCESSOS_RJ_CPF: tribunal sem serviço por CPF: ${t}`)
+  for (const t of porCpf) if (!SERVICOS_CPF[t] && !['TRT1', 'CNIA', 'TCU'].includes(t)) throw new Error(`PROCESSOS_RJ_CPF: tribunal sem serviço por CPF: ${t}`)
   const porNome = exigirTribunaisPermitidos(listaConfigurada(env.PROCESSOS_RJ_DJEN, []))
   if (!porCpf.length && !porNome.length) throw new Error('PROCESSOS_RJ_CPF e PROCESSOS_RJ_DJEN vazios: nada a consultar')
   const cliente = porCpf.length ? criarCliente(env) : null
@@ -118,7 +126,22 @@ function criar({ env }) {
     const registros = Number.isInteger(d.registros) ? d.registros : Array.isArray(d.registros_lista) ? d.registros_lista.length : 0
     return { certidao: { consta: !d.certidao_negativa || registros > 0 }, quantidade: registros, documentos: await cliente.comprovante(r.j, 'certidao-cnia', signal), custoCentavos: r.custoCentavos }
   }
-  const certidoes = { TRT1: certidaoTrt1, CNIA: certidaoCnia }
+  // TCU: quatro listas públicas, filtradas pelo CPF no corpo do pedido. O serviço
+  // devolve a LISTA INTEIRA quando o filtro não é reconhecido: por isso cada
+  // registro devolvido precisa ser do CPF pedido, senão a resposta é recusada
+  // (nunca vira "consta"). O serviço aceita o CPF com ou sem pontuação (conferido).
+  const baseTcu = exigirUrlSegura(env.TCU_URL || 'https://certidoes.apps.tcu.gov.br', 'TCU_URL')
+  async function certidaoTcu(cpf, signal) {
+    if (!/^\d{11}$/.test(cpf)) throw new ErroFonte('resposta_invalida')
+    const listas = await Promise.all(Object.entries(LISTAS_TCU).map(async ([nome, caminho]) => {
+      const j = await requisitarJson(new URL(`/api/publico/${caminho}`, baseTcu), { metodo: 'POST', corpo: { cpf }, cabecalhos: { 'user-agent': 'credores-api/1.0' }, signal })
+      if (!Array.isArray(j) || j.some(x => String(x?.numeroRegistro ?? '').replace(/\D/g, '') !== cpf)) throw new ErroFonte('resposta_invalida')
+      return [nome, j.length]
+    }))
+    const comRegistro = listas.filter(([, n]) => n > 0)
+    return { certidao: { consta: comRegistro.length > 0, ...(comRegistro.length ? { listas: comRegistro.map(([nome]) => nome) } : {}) }, quantidade: comRegistro.reduce((s, [, n]) => s + n, 0), documentos: [], custoCentavos: 0 }
+  }
+  const certidoes = { TRT1: certidaoTrt1, CNIA: certidaoCnia, TCU: certidaoTcu }
 
   return {
     nome: 'processos-rj',
