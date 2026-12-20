@@ -19,6 +19,8 @@ Na Jusfy, 30 análises custam cerca de 150 créditos e 50 análises, cerca de 25
 
 ## Fornecedores diretos
 
+> Situação em 20/12/2026: cadastro, certidão criminal, dívidas e processos rodam pela Infosimples e por bases públicas gratuitas (DJEN, DataJud, TCU). Serpro e Escavador ficaram como alternativas não contratadas; a tabela abaixo registra o que era público sobre cada um quando a comparação foi feita.
+
 | Fornecedor | Fonte | O que é público |
 |---|---|---|
 | Infosimples ([preços](https://infosimples.com/consultas/precos/)) | criminal (certidão PF) e, possivelmente, outras | Sem adesão. **R$ 100 de crédito grátis por 30 dias.** Pré-pago (PIX ou boleto). Consumo mínimo de R$ 100/mês, compartilhado entre todos os serviços, que não é cobrado além do consumo. Faixa inicial de cerca de R$ 0,22 por consulta (1 a 500), e algumas APIs têm adicional de R$ 0,04. O preço específico da certidão PF não é publicado. |
@@ -54,7 +56,7 @@ Converter créditos em reais só vale se os créditos do plano não cobrirem o m
 
 - **O piso de custo próprio é de R$ 100/mês só na Infosimples**, por causa do consumo mínimo. Somando Serpro, Escavador e Serasa, que não têm preço público, o total pode passar da mensalidade da Jusfy em volumes de 30 a 50 análises. Sem as cotações, não dá para afirmar para que lado a conta pende.
 - **Dá para testar sem gastar.** Os R$ 100 grátis da Infosimples permitem ligar a certidão criminal e medir o custo real por consulta durante 30 dias. Para isso, alguém autorizado precisa criar a conta.
-- **Cotação gratuita.** Pedir preço a Serpro, Escavador e Serasa não custa nada. Com os números, `npm run custos precos.json` faz a comparação mês a mês (modelo em `docs/precos.modelo.json`).
+- **Cotação gratuita.** Pedir preço a Serpro, Escavador e Serasa não custa nada (hoje só a Serasa faz falta: as outras fontes já estão cobertas). Com os números, `npm run custos precos.json` faz a comparação mês a mês (modelo em `docs/precos.modelo.json`).
 
 ## Processos por CPF: alternativas à Jusfy (levantado em 18/12/2026)
 

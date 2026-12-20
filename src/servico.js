@@ -975,6 +975,29 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
 
   // Uma execução derrubada no meio (queda do processo) fica "interrompida" e
   // pode ser repetida com o mesmo idOperacao, que é repassado ao fornecedor.
+  // Na partida: análises recentes cujos andamentos ficaram com falha voltam para a repetição automática
+  // (as esperas em memória se perdem quando o serviço reinicia).
+  function retomarAndamentos() {
+    if (!datajud || !config.andamentosRepeticoes) return 0
+    let retomadas = 0
+    for (const l of db.prepare("select id, resultado from analises where situacao = 'concluida' and resultado is not null and concluida_em >= ? order by concluida_em desc limit 50").all(config.agora() - 86_400_000)) {
+      try {
+        const r = decifrarJson(chaveCifra, l.resultado, `analise:${l.id}`)
+        if (!Object.values(r.andamentos?.processos ?? {}).some(v => v.situacao === 'falha' || v.erroPublicacoes) || esperas.has(l.id) || andamentosEmCurso.has(l.id)) continue
+        repeticoesDeAndamentos.set(l.id, 1)
+        const espera = setTimeout(() => {
+          esperas.delete(l.id)
+          let tarefa = null
+          try { if (!andamentosEmCurso.has(l.id)) tarefa = iniciarAndamentos(l.id, { soFalhas: true }) } catch { /* banco fechado ou análise eliminada */ }
+          if (!tarefa && !andamentosEmCurso.has(l.id)) repeticoesDeAndamentos.delete(l.id)
+        }, config.andamentosRepetirAposMs)
+        espera.unref(); esperas.set(l.id, espera)
+        retomadas++
+      } catch { /* análise ilegível */ }
+    }
+    return retomadas
+  }
+
   function recuperarInterrompidas() {
     return Number(db.prepare("update analises set situacao = 'interrompida' where situacao = 'executando'").run().changes)
   }
@@ -1349,7 +1372,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     executarAnalise, obterAnalise, listarAnalises, obterDocumento, revisarAnalise, decidirIdentidade,
     dadosDoTitular, eliminarTitular, expurgar, recuperarInterrompidas, metricas, listarAuditoria, situacaoFontes,
     consultarProcesso,
-    atualizarAndamentos, aguardarSegundoPlano, encerrar,
+    atualizarAndamentos, aguardarSegundoPlano, encerrar, retomarAndamentos,
     incluirMonitoramento, listarMonitoramento, obterMonitorado, encerrarMonitorado, verificarMonitoramento,
   }
 }

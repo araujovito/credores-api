@@ -838,3 +838,24 @@ test('andamentos: a repetição automática não busca o que ficou fora do teto 
   assert.equal(fim.resumo.naoConsultados, 2, 'o que ficou fora do teto não foi buscado sozinho')
   ctx.servico.encerrar()
 })
+
+test('andamentos: depois de um reinício, o que tinha falhado volta para a repetição automática', async () => {
+  const dj = datajudFalso()
+  const N = cnj('5007001', '2025', '8', '19', '0001')
+  const judicial = { nome: 'fixo', consultar: async () => ({ dados: { completo: true, processos: [{ numeroCnj: N, polo: 'Réu', situacao: 'Ativo', identificadoPor: 'cpf' }] }, custoCentavos: 0 }) }
+  const original = dj.consultar
+  let falhar = true
+  dj.consultar = async n => { if (falhar) throw new ErroFonte('http_504'); return original(n) }
+  const ctx = montar({ datajud: dj, env: { ANDAMENTOS_REPETIR_APOS_MS: '20', ANDAMENTOS_REPETICOES: '1' }, fornecedores: { judicial } })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const a = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  await ctx.servico.aguardarSegundoPlano()
+  ctx.servico.encerrar() // como no desligamento: as esperas em memória se perdem
+  await new Promise(r => setTimeout(r, 60))
+  assert.equal(ctx.servico.obterAnalise('op1', a.id).andamentos.resumo.falhas, 1)
+  falhar = false
+  assert.equal(ctx.servico.retomarAndamentos(), 1)
+  for (let i = 0; i < 6; i++) { await new Promise(r => setTimeout(r, 30)); await ctx.servico.aguardarSegundoPlano() }
+  assert.equal(ctx.servico.obterAnalise('op1', a.id).andamentos.situacao, 'concluido')
+  ctx.servico.encerrar()
+})

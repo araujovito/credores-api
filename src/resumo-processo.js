@@ -63,6 +63,14 @@ function paraOTitular(tipo, polo) {
   return 'indefinido'
 }
 
+// Do trecho guardado saem e-mail, telefone, RG e qualquer sequência de 11 dígitos (CPF sem pontuação, de quem
+// for): ele serve para mostrar a decisão, não para identificar pessoas.
+const semDadosDeContato = t => t
+  .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[e-mail omitido]')
+  .replace(/\(?\b\d{2}\)?\s?9?\d{4}[-\s]\d{4}\b/g, '[telefone omitido]')
+  .replace(/\bRG\b[^0-9]{0,15}[\dxX.\-]{5,14}/gi, 'RG [omitido]')
+  .replace(/(?<![\d.\-])\d{3}[ .]?\d{3}[ .]?\d{3}[ -]?\d{2}(?![\d.\-])/g, '[número omitido]')
+
 // O dispositivo fica no fim da decisão: de texto muito longo examina-se só o final.
 const EXAMINADO = 40_000
 function desfechoNoTexto(pub, polo) {
@@ -72,8 +80,12 @@ function desfechoNoTexto(pub, polo) {
   for (const [tipo, rotulo, expressao] of DESFECHOS) {
     const m = expressao.exec(t)
     if (!m) continue
-    const inicio = desloc + Math.max(0, m.index - 60), fim = Math.min(original.length, desloc + m.index + m[0].length + 200)
-    const trecho = `${inicio ? '…' : ''}${original.slice(inicio, fim).trim()}${fim < original.length ? '…' : ''}`
+    // O trecho vai até o fim da frase do dispositivo (no máximo 200 caracteres depois): a qualificação das
+    // partes e o resto da decisão não precisam ficar guardados.
+    const depois = desloc + m.index + m[0].length
+    const fimDaFrase = /(?<!\bart)(?<!\d)[.;](?=\s|$)/i.exec(original.slice(depois, depois + 200))
+    const inicio = desloc + Math.max(0, m.index - 60), fim = Math.min(original.length, fimDaFrase ? depois + fimDaFrase.index + 1 : depois + 200)
+    const trecho = semDadosDeContato(`${inicio ? '…' : ''}${original.slice(inicio, fim).trim()}${fim < original.length ? '…' : ''}`)
     return { tipo, rotulo, paraOTitular: paraOTitular(tipo, polo), base: 'publicacao', data: pub.data ?? null, documento: pub.documento ?? pub.tipo ?? null, trecho }
   }
   return null

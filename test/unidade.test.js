@@ -339,3 +339,11 @@ test('limite de tempo: módulo pago não aceita menos de 20 s (o serviço desist
   assert.equal(carregarConfig({ ...base, TEMPO_LIMITE_MS: '15000' }).tempoLimitePorFonte.cadastro, 90000)
   assert.equal(carregarConfig({ ...base, TEMPO_LIMITE_MS_CADASTRO: '20000' }).tempoLimitePorFonte.cadastro, 20000)
 })
+
+test('trecho do desfecho: vai até o fim da frase e sem e-mail, telefone, RG ou número de 11 dígitos', () => {
+  const { desfechoDe } = require('../src/resumo-processo')
+  const d = desfechoDe([{ data: null, texto: 'Vistos. JULGO PROCEDENTE o pedido, na forma do art. 487, I, do CPC, para condenar JOAO TERCEIRO, RG 12.345.678-9, CPF 11144477735, joao@exemplo.com, (21) 99999-8888, ao pagamento de R$ 5.000,00. Intime-se o réu na Rua das Flores, 10.' }], null, 'Autor')
+  assert.ok(d.trecho.includes('JULGO PROCEDENTE') && d.trecho.includes('art. 487, I, do CPC'))
+  for (const x of ['12.345.678-9', '11144477735', 'joao@exemplo.com', '99999-8888', 'Rua das Flores']) assert.ok(!d.trecho.includes(x), x)
+  assert.ok(d.trecho.includes('R$ 5.000,00'))
+})

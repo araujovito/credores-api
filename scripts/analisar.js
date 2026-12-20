@@ -131,6 +131,8 @@ async function principal({ env = process.env, entrada = process.stdin, saida = p
     for (const a of analise.alertas ?? []) dizer(`  ! ${a.mensagem}`)
 
     const destino = pasta || pastaDoServico(env)
+    // Serviço com banco em memória (teste) não tem pasta de relatórios e não limpa esta.
+    if (!pasta && !(env.RELATORIOS_DIR) && env.BANCO === ':memory:') dizer('Aviso: com BANCO=:memory: o serviço não apaga este relatório; apague o arquivo à mão.')
     fs.mkdirSync(destino, { recursive: true, mode: 0o700 })
     const arquivo = path.join(destino, `analise-${analise.id}.html`)
     fs.writeFileSync(arquivo, await chamar('GET', `/v1/analises/${analise.id}/relatorio`), { mode: 0o600 })

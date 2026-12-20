@@ -26,6 +26,8 @@ function iniciar(env = process.env) {
   const interrompidas = servico.recuperarInterrompidas()
   if (interrompidas) console.warn(`${interrompidas} análise(s) interrompida(s) na última execução: podem ser repetidas com o mesmo idOperacao.`)
   servico.expurgar()
+  const retomadas = servico.retomarAndamentos()
+  if (retomadas) console.info(`${retomadas} análise(s) com andamentos que falharam: nova tentativa agendada.`)
   const expurgoHorario = setInterval(() => {
     try { servico.expurgar() } catch (e) { console.error('Falha no expurgo:', e.name) }
   }, 3_600_000)
