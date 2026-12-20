@@ -143,6 +143,20 @@ test('relatório: texto de terceiros sai escapado; processos, identidade e publi
   for (const trecho of [N, 'Provável homônimo', 'CPF de outra pessoa junto do nome', 'Ativo', '01/03/2025', 'BANCO &quot;X&quot; S.A.', 'JULGO &lt;/pre&gt;', 'texto cortado', 'certidão negativa', 'Falhou: tempo_esgotado', 'A lista pode estar incompleta', 'descartou como homônimo; confirmou ' + N, 'foi reaberta']) {
     assert.ok(html.includes(trecho), `faltou: ${trecho}`)
   }
+  // Cada fonte mostra o que devolveu, com o texto de terceiros escapado.
+  const comFontes = relatorioHtml({ id: 'a4', titular: {}, situacao: 'concluida', revisao: {}, alertas: [],
+    fontes: {
+      cadastro: { situacao: 'ok', dados: { nome: 'MARINA <b>EXEMPLO</b>', nascimento: '1987-05-14', situacao: 'Regular' } },
+      criminal: { situacao: 'ok', dados: { resultado: 'nada_consta', abrangencia: 'Justiça Federal', emitidaEm: '2026-12-20' } },
+      financeiro: { situacao: 'ok', dados: { registros: [{ credor: 'Banco <i>X</i>', data: '2026-04-03', valorCentavos: 125050 }, { credor: 'Loja', data: '2026-06-10', valorCentavos: null }] } },
+      dividas: { situacao: 'ok', dados: {} },
+      judicial: { situacao: 'falha', erro: 'http_500' },
+    },
+    resumo: { financeiro: { registrosUnicos: 2, totalCentavos: 125050, totalParcial: true },
+      dividas: { pgfn: { situacao: 'ok', consta: true, totalCentavos: 523410 }, trabalhista: { situacao: 'falha', erro: 'tempo_esgotado' }, estadualRj: { situacao: 'ok', consta: false } } } })
+  for (const trecho of ['MARINA &lt;b&gt;EXEMPLO&lt;/b&gt;', 'nascimento 14/05/1987', 'Nada consta · abrangência: Justiça Federal', 'Banco &lt;i&gt;X&lt;/i&gt;', '1.250,50', 'parcial: há registro sem valor',
+    'valor não informado', '(PGFN): CONSTA', '5.234,10', '(CNDT): não respondeu (tempo_esgotado)', 'Estado do RJ: nada consta', 'Falhou: http_500']) assert.ok(comFontes.includes(trecho), trecho)
+  assert.ok(!comFontes.includes('<b>EXEMPLO') && !comFontes.includes('<i>X'))
   // Análise não concluída: sem "nenhum alerta" nem tabela de fontes vazia.
   const incompleta = relatorioHtml({ id: 'a2', titular: {}, situacao: 'interrompida', revisao: {} })
   assert.ok(incompleta.includes('não concluída') && !incompleta.includes('Nenhum alerta') && !incompleta.includes('Fontes consultadas'))

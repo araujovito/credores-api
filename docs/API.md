@@ -186,7 +186,7 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 
 **Relatório para leitura** — `GET /v1/analises/{id}/relatorio`
 
-Devolve a mesma análise como uma página HTML (sem script e sem recurso externo), para quem revisa: alertas, fontes, cada processo com identidade, situação, partes, assunto, último andamento e o texto das decisões publicadas, e onde foi procurado. Imprime bem (Ctrl+P gera o PDF). A leitura é auditada como a da análise. Exemplo: `curl -H "Authorization: Bearer $CHAVE" -H "X-Operador: ana" http://127.0.0.1:8080/v1/analises/<id>/relatorio > analise.html`.
+Devolve a mesma análise como uma página HTML (sem script e sem recurso externo), para quem revisa: alertas, o que cada fonte devolveu (nome e situação na Receita, resultado da certidão criminal, lista de negativações com valor, dívida ativa e débitos trabalhistas), cada processo com identidade, situação, partes, assunto, último andamento e o texto das decisões publicadas, e onde foi procurado. Imprime bem (Ctrl+P gera o PDF). A leitura é auditada como a da análise. Exemplo: `curl -H "Authorization: Bearer $CHAVE" -H "X-Operador: ana" http://127.0.0.1:8080/v1/analises/<id>/relatorio > analise.html`.
 
 **Decisão por processo** — `POST /v1/analises/{id}/identidade`
 

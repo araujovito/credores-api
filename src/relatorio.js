@@ -51,6 +51,31 @@ function processoHtml(p, extra = {}) {
     </article>`
 }
 
+const reais = c => Number.isFinite(c) ? (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : 'valor não informado'
+const dia = d => /^\d{4}-\d{2}-\d{2}/.test(String(d ?? '')) ? String(d).slice(0, 10).split('-').reverse().join('/') : esc(d ?? '—')
+const consta = p => !p ? '' : p.situacao === 'falha' ? `não respondeu (${esc(p.erro)})` : p.consta ? 'CONSTA' : 'nada consta'
+
+// O que cada fonte devolveu, em uma ou duas linhas: o relatório precisa bastar
+// para quem revisa, sem abrir o JSON da análise.
+function detalheFonte(fonte, d, resumo) {
+  const linhas = []
+  if (fonte === 'cadastro') {
+    linhas.push(`Nome na Receita: ${esc(d.nome)} · nascimento ${dia(d.nascimento)} · situação do CPF: ${esc(d.situacao)}${d.anoObito ? ` · óbito em ${esc(d.anoObito)}` : ''}`)
+  } else if (fonte === 'criminal') {
+    linhas.push(`${esc({ nada_consta: 'Nada consta', consta: 'CONSTA', nao_emitida: 'Certidão não emitida' }[d.resultado] ?? d.resultado)} · abrangência: ${esc(d.abrangencia)} · emitida em ${dia(d.emitidaEm)}${d.validaAte ? ` · válida até ${dia(d.validaAte)}` : ''}${d.codigoValidacao ? ` · código ${esc(d.codigoValidacao)}` : ''}`)
+  } else if (fonte === 'financeiro') {
+    const f = resumo.financeiro ?? {}
+    linhas.push(`${Number(f.registrosUnicos) || 0} registro(s) · total ${reais(f.totalCentavos)}${f.totalParcial ? ' (parcial: há registro sem valor)' : ''}`)
+    for (const r of (Array.isArray(d.registros) ? d.registros : []).slice(0, 30)) linhas.push(`${dia(r.data)} · ${esc(r.credor)} · ${reais(r.valorCentavos)}${r.tipo ? ` · ${esc(r.tipo)}` : ''}`)
+  } else if (fonte === 'dividas') {
+    const v = resumo.dividas ?? d
+    if (v.pgfn) linhas.push(`Dívida ativa da União (PGFN): ${consta(v.pgfn)}${v.pgfn.consta ? ` · ${reais(v.pgfn.totalCentavos)}` : ''}`)
+    if (v.trabalhista) linhas.push(`Débitos trabalhistas (CNDT): ${consta(v.trabalhista)}`)
+    if (v.estadualRj) linhas.push(`Dívida ativa do Estado do RJ: ${consta(v.estadualRj)}${v.estadualRj.consta && Number.isFinite(v.estadualRj.registros) ? ` · ${v.estadualRj.registros} registro(s)` : ''}`)
+  }
+  return linhas.length ? `<div class="meta">${linhas.join('<br>')}</div>` : ''
+}
+
 function relatorioHtml(a) {
   const j = a.resumo?.judicial
   const processos = j ? [...j.reu, ...j.autor, ...j.outros] : []
@@ -58,7 +83,7 @@ function relatorioHtml(a) {
   const enriquecidos = new Map(Object.entries(a.andamentos?.processos ?? {}).map(([n, v]) => [soDigitos(n), v]))
   const grupo = (titulo, lista) => lista.length ? `<h2>${esc(titulo)} (${lista.length})</h2>${lista.map(p => processoHtml(p, enriquecidos.get(soDigitos(p.numeroCnj)))).join('')}` : ''
   const aConferir = processos.filter(p => p.revisarIdentidade).length
-  const fontes = Object.entries(a.fontes ?? {}).map(([f, r]) => `<tr><th>${esc(FONTES[f] ?? f)}</th><td>${r.situacao === 'ok' ? selo(['ok', 'Consultada']) : selo(['erro', `Falhou: ${r.erro ?? r.situacao}`])}</td></tr>`).join('')
+  const fontes = Object.entries(a.fontes ?? {}).map(([f, r]) => `<tr><th>${esc(FONTES[f] ?? f)}</th><td>${r.situacao === 'ok' ? selo(['ok', 'Consultada']) : selo(['erro', `Falhou: ${r.erro ?? r.situacao}`])}${r.situacao === 'ok' ? detalheFonte(f, r.dados ?? {}, a.resumo ?? {}) : ''}</td></tr>`).join('')
   const cobertura = (j?.cobertura ?? []).map(c => `<tr><td>${esc(c.tribunal)}</td><td>${esc({ cpf: 'pelo CPF', nome: 'pelo nome', certidao: 'certidão' }[c.meio] ?? c.meio)}</td><td>${c.situacao === 'ok' ? 'ok' : `falhou (${esc(c.erro)})`}</td><td>${c.certidao ? (c.certidao.consta ? 'certidão positiva' : 'certidão negativa') : esc(c.quantidade ?? '')}</td></tr>`).join('')
   const revisao = { pendente: ['aviso', 'Revisão pendente'], conferida: ['ok', 'Conferida'], contestada: ['erro', 'Contestada'] }[a.revisao?.situacao] ?? ['neutro', '—']
   // Análise não concluída não tem alertas nem fontes: dizer "nenhum alerta" seria enganoso.
