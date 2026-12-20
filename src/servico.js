@@ -8,6 +8,7 @@ const { validarResposta, ErroFonte } = require('./fornecedores/contrato')
 const { consolidar } = require('./consolidar')
 const { criarDatajud, analisarNumeroCnj, resumirProcesso } = require('./datajud')
 const { criarDjen } = require('./djen')
+const { avaliarIdentidades } = require('./identidade')
 
 class ErroServico extends Error {
   constructor(status, codigo, mensagem) { super(mensagem); this.status = status; this.codigo = codigo }
@@ -28,7 +29,7 @@ const textoObrigatorio = (v, campo, max = 300) => {
   return v.trim()
 }
 
-function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.env), djen = config.publicacoes?.ativo ? criarDjen(config.env) : null }) {
+function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.env), djen = config.publicacoes?.ativo || config.identidadeDjen ? criarDjen(config.env) : null }) {
   const { chaveCifra, chaveHmac } = config
   const fuso = config.env.FUSO || 'America/Sao_Paulo'
   const hoje = () => new Intl.DateTimeFormat('sv-SE', { timeZone: fuso }).format(config.agora())
@@ -317,9 +318,29 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       const linha = db.prepare('select resultado from analises where id = ?').get(id)
       if (!linha?.resultado) return false // análise eliminada no meio do caminho: nada a gravar
       const r = decifrarJson(chaveCifra, linha.resultado, `analise:${id}`)
-      db.prepare('update analises set resultado = ? where id = ?').run(cifrarJson(chaveCifra, { ...r, andamentos }, `analise:${id}`), id)
+      db.prepare('update analises set resultado = ? where id = ?').run(cifrarJson(chaveCifra, comIdentidades(id, { ...r, andamentos }), `analise:${id}`), id)
       return true
     })
+  }
+
+  // Grafias do titular para comparar nomes: a do termo e a oficial da Receita.
+  function titularDaAnalise(id, r) {
+    const a = db.prepare('select a.id, a.dados from analises n join autorizacoes a on a.id = n.autorizacao_id where n.id = ?').get(id)
+    const dados = decifrarJson(chaveCifra, a.dados, `autorizacao:${a.id}`)
+    const oficial = r?.fontes?.cadastro?.situacao === 'ok' ? r.fontes.cadastro.dados?.nome : null
+    return { cpf: dados.cpf, nome: dados.nome, nomes: [dados.nome, oficial].filter(Boolean) }
+  }
+
+  // Reavalia a identidade de cada processo (src/identidade.js) com o que há no
+  // resultado e refaz resumo e alertas: um processo confirmado deixa de pedir
+  // conferência; um provável homônimo ganha alerta próprio.
+  function comIdentidades(id, r) {
+    if (r.fontes?.judicial?.situacao !== 'ok') return r
+    const titular = titularDaAnalise(id, r)
+    const identidades = avaliarIdentidades(r.fontes.judicial.dados.processos, r.andamentos?.processos, r.identidades, titular.nomes)
+    const andamentos = r.andamentos && { ...r.andamentos, processos: Object.fromEntries(Object.entries(r.andamentos.processos ?? {}).map(([n, v]) => [n, identidades[n] ? { ...v, identidade: identidades[n] } : v])) }
+    const { resumo, alertas } = consolidar(r.fontes, titular.nome, identidades)
+    return { ...r, ...(andamentos ? { andamentos } : {}), resumo, alertas }
   }
 
   // Consultar andamentos é nova consulta sobre o titular: só com autorização
@@ -332,6 +353,12 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   }
   function exigirAutorizacaoJudicial(autorizacaoId) {
     if (!autorizacaoPermiteJudicial(autorizacaoId)) throw new ErroServico(403, 'autorizacao_nao_permite', 'A autorização venceu, foi revogada ou não cobre "judicial": nova consulta não permitida.')
+  }
+
+  function resumoAndamentos(feitos, numeros) {
+    const valores = Object.values(feitos)
+    const conta = s => valores.filter(v => v.situacao === s).length
+    return { ativos: conta('ativo'), encerrados: conta('encerrado'), indefinidos: conta('indefinida') + conta('nao_encontrado'), falhas: conta('falha'), naoConsultados: numeros.filter(n => !feitos[n]).length }
   }
 
   // Uma tarefa por análise: a trava e o "pendente" valem só para a própria análise.
@@ -351,31 +378,34 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const alvo = numeros.filter(c => !jaFeitos[c.formatado]).slice(0, config.andamentosMaxPorAnalise)
     if (!alvo.length) return null
     const fechar = (feitos, situacao) => {
-      const valores = Object.values(feitos)
-      const conta = s => valores.filter(v => v.situacao === s).length
-      const naoConsultados = numeros.filter(c => !feitos[c.formatado]).length
+      const resumo = resumoAndamentos(feitos, numeros.map(c => c.formatado))
       return {
-        situacao: situacao ?? (naoConsultados || conta('falha') ? 'parcial' : 'concluido'),
+        situacao: situacao ?? (resumo.naoConsultados || resumo.falhas ? 'parcial' : 'concluido'),
         iniciadoEm: new Date(config.agora()).toISOString(), total: numeros.length,
         ...(situacao === 'pendente' ? {} : { concluidoEm: new Date(config.agora()).toISOString() }),
-        resumo: { ativos: conta('ativo'), encerrados: conta('encerrado'), indefinidos: conta('indefinida') + conta('nao_encontrado'), falhas: conta('falha'), naoConsultados },
+        resumo,
         processos: feitos,
       }
     }
     gravarAndamentos(id, fechar(jaFeitos, 'pendente'))
     const feitos = { ...jaFeitos }
     const publicacoes = {}
+    const usarDjen = Boolean(djen) && (config.publicacoes.ativo || config.identidadeDjen)
+    const titular = usarDjen ? titularDaAnalise(id, r) : null
     const tarefa = emSegundoPlano(async () => {
       // Partes e texto das últimas intimações (DJEN, pelo número): rápido, vem antes do DataJud.
       // Falha aqui não impede os andamentos; o limite do DJEN (429) encerra só esta parte.
-      if (djen && config.publicacoes?.ativo) {
+      if (usarDjen) {
         for (const cnj of alvo) {
           if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) break
           const inicio = Date.now()
           let erro = null
           try {
-            const p = await djen.publicacoesDoProcesso(cnj.digitos, { signal: AbortSignal.timeout(30000), maximo: config.publicacoes.maxPorProcesso, maxCaracteres: config.publicacoes.maxCaracteres })
-            publicacoes[cnj.formatado] = { partes: p.partes, totalPublicacoes: p.total, publicacoes: p.publicacoes }
+            const p = await djen.publicacoesDoProcesso(cnj.digitos, { signal: AbortSignal.timeout(30000), maximo: config.publicacoes.maxPorProcesso, maxCaracteres: config.publicacoes.maxCaracteres, cpf: titular.cpf, nomes: titular.nomes })
+            // Para a conferência de identidade bastam partes, advogados e o resultado da leitura do texto;
+            // o texto em si só fica com PUBLICACOES_DJEN ligado.
+            publicacoes[cnj.formatado] = { partes: p.partes, advogados: p.advogados ?? [], cpfNoTexto: p.cpfNoTexto ?? null, outroCpfJuntoAoNome: Boolean(p.outroCpfJuntoAoNome), totalPublicacoes: p.total,
+              ...(config.publicacoes.ativo ? { publicacoes: p.publicacoes } : {}) }
           } catch (e) {
             erro = e instanceof ErroFonte ? e.codigo : 'erro_fornecedor'
             publicacoes[cnj.formatado] = { erroPublicacoes: erro }
@@ -493,6 +523,63 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       db.prepare('update analises set revisao = ?, revisada_por = ?, revisada_em = ?, revisao_nota = ? where id = ?')
         .run(decisao, operador, config.agora(), cifrarJson(chaveCifra, textoNota, `revisao:${linha.id}`), linha.id)
       auditar(operador, 'analise.revisada', linha.id, { decisao, anterior: linha.revisao })
+    })
+    return obterAnalise(operador, linha.id, { auditarLeitura: false })
+  }
+
+  // Decisão de identidade por processo, de quem revisa: "titular" confirma (o
+  // processo deixa de pedir conferência e pode ser monitorado); "homonimo"
+  // APAGA o processo da análise na hora, porque é dado de outra pessoa. Como
+  // tirar um processo muda o resultado, vale a mesma regra da revisão: não pode
+  // ser quem executou a análise. Fica na auditoria só o HMAC do número.
+  function decidirIdentidade(operador, id, { decisoes } = {}) {
+    if (!Array.isArray(decisoes) || !decisoes.length || decisoes.length > 100) throw invalido('decisoes deve ser uma lista de 1 a 100 itens { numero, decisao }.')
+    const linha = buscarLinhaAnalise(id)
+    if (linha.situacao !== 'concluida' || !linha.resultado) throw new ErroServico(409, 'nao_concluida', 'A análise ainda não foi concluída.')
+    if (linha.executada_por.toLowerCase() === operador.toLowerCase()) throw new ErroServico(403, 'revisor_igual_executor', 'Quem executou a análise não pode decidir a identidade dos processos.')
+    if (andamentosEmCurso.has(linha.id)) throw new ErroServico(409, 'em_andamento', 'A busca de andamentos desta análise ainda está em execução: aguarde para decidir.')
+    const pedidos = new Map()
+    for (const d of decisoes) {
+      const cnj = analisarNumeroCnj(d?.numero)
+      if (cnj.erro) throw invalido(`Número de processo inválido: ${cnj.erro}`, 'numero_invalido')
+      if (!['titular', 'homonimo'].includes(d.decisao)) throw invalido('decisao deve ser titular ou homonimo.')
+      pedidos.set(cnj.formatado, { cnj, decisao: d.decisao })
+    }
+    transacao(db, () => {
+      const atual = decifrarJson(chaveCifra, db.prepare('select resultado from analises where id = ?').get(linha.id).resultado, `analise:${linha.id}`)
+      if (atual.fontes?.judicial?.situacao !== 'ok') throw new ErroServico(409, 'sem_processos', 'A análise não tem processos.')
+      let processos = atual.fontes.judicial.dados.processos
+      const identidades = { ...(atual.identidades ?? {}) }
+      const enriquecidos = { ...(atual.andamentos?.processos ?? {}) }
+      let descartados = 0
+      for (const [numero, { cnj, decisao }] of pedidos) {
+        const doProcesso = processos.filter(p => p.numeroCnj === numero)
+        if (!doProcesso.length) throw invalido(`O processo ${numero} não está nesta análise.`, 'processo_nao_encontrado')
+        if (decisao === 'titular') identidades[numero] = { decisao: 'titular', por: operador, em: new Date(config.agora()).toISOString() }
+        else {
+          if (doProcesso.some(p => (p.identificadoPor ?? 'cpf') === 'cpf')) throw new ErroServico(409, 'identificado_por_cpf', `O processo ${numero} foi identificado pelo CPF do titular: não pode ser descartado como homônimo.`)
+          processos = processos.filter(p => p.numeroCnj !== numero)
+          delete identidades[numero]
+          delete enriquecidos[numero]
+          descartados++
+          // Se já estava em monitoramento, sai junto, com as novidades guardadas.
+          const mon = db.prepare('select id from monitorados where autorizacao_id = ? and numero_hmac = ?').get(linha.autorizacao_id, hmacNumero(cnj.digitos))
+          if (mon) {
+            db.prepare('delete from monitoramento_eventos where monitorado_id = ?').run(mon.id)
+            db.prepare('delete from monitorados where id = ?').run(mon.id)
+          }
+        }
+        auditar(operador, 'analise.identidade_decidida', linha.id, { decisao, processo: hmacNumero(cnj.digitos) })
+      }
+      const restantes = [...new Set(processos.map(p => p.numeroCnj))]
+      const novo = {
+        ...atual,
+        fontes: { ...atual.fontes, judicial: { ...atual.fontes.judicial, dados: { ...atual.fontes.judicial.dados, processos } } },
+        identidades,
+        ...(descartados ? { homonimosDescartados: (atual.homonimosDescartados ?? 0) + descartados } : {}),
+        ...(atual.andamentos ? { andamentos: { ...atual.andamentos, total: restantes.length, resumo: resumoAndamentos(enriquecidos, restantes), processos: enriquecidos } } : {}),
+      }
+      db.prepare('update analises set resultado = ? where id = ?').run(cifrarJson(chaveCifra, comIdentidades(linha.id, novo), `analise:${linha.id}`), linha.id)
     })
     return obterAnalise(operador, linha.id, { auditarLeitura: false })
   }
@@ -665,8 +752,9 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     return l
   }
 
-  // Processos de uma análise: entram sozinhos só os achados pelo CPF. Os achados
-  // só pelo nome (possível homônimo) entram se o operador listar o número.
+  // Processos de uma análise: entram sozinhos só os de identidade confirmada
+  // (achados pelo CPF, com o CPF do titular no texto, ou conferidos na revisão).
+  // Os demais achados pelo nome entram se o operador listar o número.
   function numerosDaAnalise(analiseId, autorizacaoId) {
     const linha = buscarLinhaAnalise(analiseId)
     if (linha.autorizacao_id !== autorizacaoId) throw invalido('A análise informada é de outra autorização.', 'analise_de_outra_autorizacao')
@@ -674,7 +762,8 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const r = decifrarJson(chaveCifra, linha.resultado, `analise:${linha.id}`)
     const judicial = r.fontes?.judicial
     if (judicial?.situacao !== 'ok') return []
-    return judicial.dados.processos.filter(p => (p.identificadoPor ?? 'cpf') === 'cpf').map(p => p.numeroCnj)
+    const identidades = avaliarIdentidades(judicial.dados.processos, r.andamentos?.processos, r.identidades, titularDaAnalise(linha.id, r).nomes)
+    return [...new Set(judicial.dados.processos.filter(p => identidades[p.numeroCnj]?.conclusao === 'confirmado').map(p => p.numeroCnj))]
   }
 
   function incluirMonitoramento(operador, autorizacaoId, entrada = {}) {
@@ -846,7 +935,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
 
   return {
     registrarAutorizacao, obterAutorizacao, obterTermo, revogarAutorizacao,
-    executarAnalise, obterAnalise, listarAnalises, obterDocumento, revisarAnalise,
+    executarAnalise, obterAnalise, listarAnalises, obterDocumento, revisarAnalise, decidirIdentidade,
     dadosDoTitular, eliminarTitular, expurgar, recuperarInterrompidas, metricas, listarAuditoria, situacaoFontes,
     consultarProcesso,
     atualizarAndamentos, aguardarSegundoPlano,

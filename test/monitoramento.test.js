@@ -293,3 +293,82 @@ test('publicações na análise: ligadas por configuração, entram junto dos an
   await semPub.servico.aguardarSegundoPlano()
   assert.equal(outras.length, 0)
 })
+
+test('identidade na análise: sinais do DJEN, decisão por processo, homônimo apagado na hora', async () => {
+  const dj = datajudFalso()
+  const judicial = { nome: 'fixo', consultar: async () => ({ dados: { completo: true, processos: [
+    { numeroCnj: POR_CPF, polo: 'Réu', classe: 'Execução', situacao: 'Ativo', identificadoPor: 'cpf' },
+    { numeroCnj: POR_NOME, polo: 'Autor', classe: 'Procedimento', situacao: 'Ativo', identificadoPor: 'nome' },
+    { numeroCnj: OUTRO, polo: 'Réu', classe: 'Cobrança', situacao: 'Ativo', identificadoPor: 'nome' },
+  ] }, custoCentavos: 0 }) }
+  const pedidos = []
+  const djen = { publicacoesDoProcesso: async (digitos, o) => {
+    pedidos.push(o)
+    const base = { total: 1, partes: [{ nome: 'MARINA EXEMPLO', polo: 'Réu' }], advogados: [], publicacoes: [{ data: '2026-12-01', texto: 'texto da decisão' }] }
+    if (digitos === POR_NOME.replace(/\D/g, '')) return { ...base, cpfNoTexto: 'completo', outroCpfJuntoAoNome: false }
+    if (digitos === OUTRO.replace(/\D/g, '')) return { ...base, cpfNoTexto: null, outroCpfJuntoAoNome: true }
+    return { ...base, cpfNoTexto: null, outroCpfJuntoAoNome: false }
+  } }
+  // Só a conferência ligada: os sinais ficam, o texto das publicações não.
+  const ctx = montar({ datajud: dj, djen, env: { IDENTIDADE_DJEN: 'ativado' }, fornecedores: { judicial } })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const a = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  assert.equal(a.resumo.judicial.reu.length + a.resumo.judicial.autor.length, 3)
+  assert.throws(() => ctx.servico.decidirIdentidade('op2', a.id, { decisoes: [{ numero: OUTRO, decisao: 'homonimo' }] }), e => e.codigo === 'em_andamento')
+  await ctx.servico.aguardarSegundoPlano()
+  assert.equal(pedidos[0].cpf, CPF.replace(/\D/g, ''), 'o CPF do titular vai só para a comparação local')
+  let c = ctx.servico.obterAnalise('op1', a.id)
+  const ident = n => c.andamentos.processos[n].identidade
+  assert.deepEqual(ident(POR_CPF), { conclusao: 'confirmado', sinais: ['identificado_por_cpf'] })
+  assert.deepEqual(ident(POR_NOME), { conclusao: 'confirmado', sinais: ['cpf_no_texto'] })
+  assert.deepEqual(ident(OUTRO), { conclusao: 'homonimo_provavel', sinais: ['outro_cpf_junto_ao_nome'] })
+  assert.equal(c.andamentos.processos[POR_NOME].publicacoes, undefined, 'texto não é guardado sem PUBLICACOES_DJEN')
+  const porNumero = Object.fromEntries([...c.resumo.judicial.autor, ...c.resumo.judicial.reu].map(p => [p.numeroCnj, p]))
+  assert.equal(porNumero[POR_NOME].revisarIdentidade, false, 'CPF no texto encerra a dúvida')
+  assert.equal(porNumero[OUTRO].revisarIdentidade, true)
+  assert.equal(porNumero[OUTRO].identidade, 'homonimo_provavel')
+  assert.deepEqual(c.alertas.filter(x => /homonimo/.test(x.codigo)).map(x => x.codigo), ['possivel_homonimo', 'homonimo_provavel'])
+
+  // Confirmado pelo texto entra sozinho no monitoramento; o provável homônimo, não.
+  const m = ctx.servico.incluirMonitoramento('op1', aut.id, { analiseId: a.id, numeros: [OUTRO] })
+  assert.equal(m.incluidos.length, 3)
+
+  // Decisão: mesma regra da revisão (não pode ser quem executou), número tem de estar na análise.
+  const decidir = (op, decisoes) => ctx.servico.decidirIdentidade(op, a.id, { decisoes })
+  assert.throws(() => decidir('op1', [{ numero: OUTRO, decisao: 'homonimo' }]), e => e.codigo === 'revisor_igual_executor')
+  assert.throws(() => decidir('op2', [{ numero: POR_CPF, decisao: 'homonimo' }]), e => e.codigo === 'identificado_por_cpf')
+  assert.throws(() => decidir('op2', [{ numero: '0009999-48.2025.8.19.0001', decisao: 'titular' }]), e => ['processo_nao_encontrado', 'numero_invalido'].includes(e.codigo))
+  assert.throws(() => decidir('op2', [{ numero: OUTRO, decisao: 'talvez' }]), e => e.status === 400)
+  assert.throws(() => decidir('op2', []), e => e.status === 400)
+  // Falha no meio não aplica nada (tudo ou nada).
+  assert.throws(() => decidir('op2', [{ numero: OUTRO, decisao: 'homonimo' }, { numero: POR_CPF, decisao: 'homonimo' }]), e => e.codigo === 'identificado_por_cpf')
+  assert.ok(ctx.servico.obterAnalise('op1', a.id).andamentos.processos[OUTRO])
+
+  c = decidir('op2', [{ numero: OUTRO, decisao: 'homonimo' }])
+  const bruto = JSON.stringify(c)
+  assert.ok(!bruto.includes(OUTRO), 'o processo do homônimo some da análise inteira')
+  assert.equal(c.resumo.judicial.quantidade, 2)
+  assert.equal(c.andamentos.total, 2)
+  assert.equal(c.homonimosDescartados, 1)
+  assert.ok(!c.alertas.some(x => /homonimo/.test(x.codigo)), 'sem pendência de identidade')
+  assert.equal(ctx.db.prepare("select count(*) n from monitorados where situacao = 'ativo'").get().n, 2, 'sai também do monitoramento')
+  const aud = ctx.db.prepare("select detalhe from auditoria where acao = 'analise.identidade_decidida'").all()
+  assert.equal(aud.length, 1)
+  assert.ok(!aud[0].detalhe.includes('5009999'), 'auditoria guarda só o HMAC do número')
+  // Repetir os andamentos não traz o processo de volta.
+  assert.throws(() => ctx.servico.atualizarAndamentos('op1', a.id), e => e.codigo === 'sem_processos')
+})
+
+test('identidade: conferência manual confirma processo sem sinal', async () => {
+  const dj = datajudFalso()
+  const ctx = montar({ datajud: dj, fornecedores: { judicial: judicialFixo } })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const a = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  await ctx.servico.aguardarSegundoPlano()
+  assert.equal(ctx.servico.obterAnalise('op1', a.id).andamentos.processos[POR_NOME].identidade.conclusao, 'sem_sinal')
+  const c = ctx.servico.decidirIdentidade('op2', a.id, { decisoes: [{ numero: POR_NOME, decisao: 'titular' }] })
+  assert.deepEqual(c.andamentos.processos[POR_NOME].identidade, { conclusao: 'confirmado', sinais: ['conferido_na_revisao'] })
+  assert.ok(!c.alertas.some(x => x.codigo === 'possivel_homonimo'))
+  assert.equal(c.identidades[POR_NOME].por, 'op2')
+  assert.equal(ctx.servico.incluirMonitoramento('op1', aut.id, { analiseId: a.id }).incluidos.length, 2)
+})

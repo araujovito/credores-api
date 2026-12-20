@@ -227,3 +227,44 @@ test('monitoramento: estado de versão antiga vira linha de base; resposta vazia
   assert.equal(v.comNovidade, 0, 'andamentos já conhecidos não reaparecem como novos')
   assert.equal(db.prepare("select count(*) n from auditoria where acao = 'monitoramento.encerrado'").get().n, 0)
 })
+
+test('identidade: CPF do titular no texto, CPF mascarado, CPF de outra pessoa junto do nome', () => {
+  const { sinaisNoTexto } = require('../src/identidade')
+  const cpf = '52998224725', nomes = ['Marina Exemplo da Silva']
+  const s = t => sinaisNoTexto([t], cpf, nomes)
+  assert.deepEqual(s('AUTOR: MARINA EXEMPLO DA SILVA, CPF: 529.982.247-25 RÉU: BANCO'), { cpfNoTexto: 'completo', outroCpfJuntoAoNome: false })
+  assert.deepEqual(s('Marina Exemplo da Silva (CPF 52998224725)'), { cpfNoTexto: 'completo', outroCpfJuntoAoNome: false })
+  assert.deepEqual(s('MARINA EXEMPLO DA SILVA - CPF: ***.982.247-**'), { cpfNoTexto: 'parcial', outroCpfJuntoAoNome: false })
+  assert.deepEqual(s('MARINA EXEMPLO DA SILVA - CPF: XXX.982.247-25'), { cpfNoTexto: 'parcial', outroCpfJuntoAoNome: false })
+  assert.deepEqual(s('RÉU: MARINA  EXEMPLO DA SILVA, CPF 111.444.777-35, residente'), { cpfNoTexto: null, outroCpfJuntoAoNome: true })
+  assert.deepEqual(s('MARINA EXEMPLO DA SILVA - CPF: ***.444.777-**'), { cpfNoTexto: null, outroCpfJuntoAoNome: true })
+  // CPF de outra parte, longe do nome ou antes dele, não conta contra.
+  assert.deepEqual(s('RÉU: JOSÉ OUTRO, CPF 111.444.777-35. AUTOR: MARINA EXEMPLO DA SILVA'), { cpfNoTexto: null, outroCpfJuntoAoNome: false })
+  assert.deepEqual(s('MARINA EXEMPLO DA SILVA ' + 'x'.repeat(150) + ' CPF 111.444.777-35'), { cpfNoTexto: null, outroCpfJuntoAoNome: false })
+  // Números que não são CPF: processo, protocolo com dígito errado, telefone.
+  assert.deepEqual(s('MARINA EXEMPLO DA SILVA proc 0001234-38.2025.8.19.0001 prot 12345678900 tel 21 99999-9999'), { cpfNoTexto: null, outroCpfJuntoAoNome: false })
+  // Os dois no mesmo processo: o CPF completo do titular prevalece.
+  assert.deepEqual(s('MARINA EXEMPLO DA SILVA CPF 111.444.777-35 e MARINA EXEMPLO DA SILVA CPF 529.982.247-25'), { cpfNoTexto: 'completo', outroCpfJuntoAoNome: false })
+})
+
+test('identidade: advogado em comum só conta com processo confirmado e parte contrária diferente', () => {
+  const { avaliarIdentidades } = require('../src/identidade')
+  const adv = { nome: 'DR. EXEMPLO', oab: 'RJ12345' }, advBanco = { nome: 'DRA. BANCO', oab: 'SP999' }
+  const titular = { nome: 'MARINA EXEMPLO', polo: 'Autor' }
+  const processos = [{ numeroCnj: 'A', identificadoPor: 'cpf' }, { numeroCnj: 'B', identificadoPor: 'nome' }, { numeroCnj: 'C', identificadoPor: 'nome' }, { numeroCnj: 'D', identificadoPor: 'nome' }]
+  const r = avaliarIdentidades(processos, {
+    A: { partes: [titular, { nome: 'BANCO UM S A', polo: 'Réu' }], advogados: [adv, advBanco] },
+    B: { partes: [titular, { nome: 'LOJA DOIS LTDA', polo: 'Réu' }], advogados: [adv] },
+    C: { partes: [titular, { nome: 'Banco Um S.A.', polo: 'Réu' }], advogados: [advBanco] }, // mesmo banco: o advogado pode ser dele
+    D: { partes: [titular], advogados: [] },
+  }, {}, ['Marina Exemplo'])
+  assert.equal(r.A.conclusao, 'confirmado')
+  assert.equal(r.B.conclusao, 'provavel')
+  assert.deepEqual(r.B.advogadoEmComum, { nome: 'DR. EXEMPLO', oab: 'RJ12345', com: 'A' })
+  assert.equal(r.C.conclusao, 'sem_sinal')
+  assert.equal(r.D.conclusao, 'sem_sinal')
+  // Entre dois processos não confirmados, advogado em comum não diz que são do titular.
+  const so = avaliarIdentidades(processos.slice(1, 3), { B: { partes: [titular], advogados: [adv] }, C: { partes: [titular], advogados: [adv] } }, {}, ['Marina Exemplo'])
+  assert.deepEqual([so.B.conclusao, so.C.conclusao], ['sem_sinal', 'sem_sinal'])
+  assert.equal(avaliarIdentidades(processos.slice(1, 2), {}, { B: { decisao: 'titular' } }).B.conclusao, 'confirmado')
+})

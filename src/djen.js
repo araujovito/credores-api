@@ -16,6 +16,7 @@
 // responsáveis pelo projeto em 20/12/2026 (finalidade: situação de um credor,
 // com termo do titular; não é seleção de pessoal). Só entra na busca o
 // tribunal listado na configuração. Ver docs/JURIDICO.md, item 15.
+const { sinaisNoTexto } = require('./identidade')
 const { exigirUrlSegura, requisitar, lerJson } = require('./fornecedores/http')
 const { ErroFonte } = require('./fornecedores/contrato')
 const { chaveNome } = require('./cpf')
@@ -87,7 +88,7 @@ function criarDjen(env = {}) {
   // número a consulta vale também para a Justiça do Trabalho (Res. CNJ
   // 121/2010, art. 4º, § 1º, II: número, advogado ou OAB). Só existe o que foi
   // publicado no diário; petições e documentos não aparecem aqui.
-  async function publicacoesDoProcesso(digitos, { signal, maximo = 5, maxCaracteres = 6000 } = {}) {
+  async function publicacoesDoProcesso(digitos, { signal, maximo = 5, maxCaracteres = 6000, cpf, nomes = [] } = {}) {
     if (!/^\d{20}$/.test(digitos)) throw new ErroFonte('numero_invalido')
     const url = new URL('/api/v1/comunicacao', base)
     url.searchParams.set('numeroProcesso', digitos)
@@ -107,8 +108,20 @@ function criarDjen(env = {}) {
     const limpar = t => String(t ?? '').replace(/<(br|\/p|\/div|\/tr|\/li)\s*\/?>/gi, '\n').replace(/<[^>]*>/g, ' ')
       .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
       .replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim()
+    // Advogados intimados (o DJEN não diz de qual parte): servem para ligar processos da mesma pessoa.
+    const advogados = new Map()
+    for (const i of itens) {
+      for (const a of Array.isArray(i.destinatarioadvogados) ? i.destinatarioadvogados : []) {
+        const oab = `${texto(a?.advogado?.uf_oab, 2) ?? ''}${String(a?.advogado?.numero_oab ?? '').replace(/\W/g, '')}`.toUpperCase()
+        const nome = texto(a?.advogado?.nome, 200)
+        if (oab.length > 2 && nome && !advogados.has(oab)) advogados.set(oab, { nome, oab })
+      }
+    }
     return {
       total: itens.length,
+      // Conferência de identidade em TODAS as publicações, não só nas guardadas; do texto fica só o resultado.
+      ...(cpf ? sinaisNoTexto(itens.map(i => limpar(i.texto)), cpf, nomes) : {}),
+      advogados: [...advogados.values()].slice(0, 15),
       partes: [...partes.values()].slice(0, 30),
       publicacoes: itens.slice(0, maximo).map(i => {
         const t = limpar(i.texto)

@@ -23,6 +23,7 @@ const ROTAS = [
   ['GET', '/v1/analises/:id/documentos/:doc', (s, r) => arquivo(s.obterDocumento(r.operador, r.p.id, r.p.doc))],
   ['POST', '/v1/analises/:id/andamentos', (s, r) => s.atualizarAndamentos(r.operador, r.p.id)],
   ['POST', '/v1/analises/:id/revisao', (s, r) => s.revisarAnalise(r.operador, r.p.id, r.corpo)],
+  ['POST', '/v1/analises/:id/identidade', (s, r) => s.decidirIdentidade(r.operador, r.p.id, r.corpo)],
   ['POST', '/v1/titulares/acesso', (s, r) => s.dadosDoTitular(r.operador, r.corpo)],
   ['POST', '/v1/titulares/eliminacao', (s, r) => s.eliminarTitular(r.operador, r.corpo)],
   ['POST', '/v1/manutencao/expurgo', (s, r) => s.expurgar(r.operador)],

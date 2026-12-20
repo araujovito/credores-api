@@ -11,7 +11,7 @@ Requer Node.js 22.13 ou mais novo. **Não há dependências externas**: nada de 
 ```bash
 cp .env.exemplo .env
 npm run chaves            # cole as três primeiras linhas no .env; entregue CHAVE_API ao sistema de origem
-npm test                  # 59 testes, incluindo fluxo HTTP e todos os adaptadores
+npm test                  # 63 testes, incluindo fluxo HTTP e todos os adaptadores
 npm start
 ```
 
@@ -59,6 +59,7 @@ src/
   servidor.js         HTTP: autenticação, rotas, limites, downloads
   servico.js          regras: autorização, análise, documentos, revisão, titular, expurgo, métricas, monitoramento
   consolidar.js       totais, polos, homônimos e alertas de revisão
+  identidade.js       sinais de que um processo achado pelo nome é (ou não é) do titular
   banco.js            esquema SQLite
   cripto.js           cifra, HMAC, chave de API
   cpf.js              validação e máscara

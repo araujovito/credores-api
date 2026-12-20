@@ -10,7 +10,8 @@ const poloDe = p => normalizarNome(p).split(' ').map(palavra => POLOS[palavra]).
 // Gera o resumo e os alertas de revisão humana a partir das fontes já
 // validadas. Nada aqui decide sobre a pessoa: só organiza e aponta o que
 // precisa ser conferido.
-function consolidar(fontes, nomeAutorizado) {
+// identidades (opcional): { numeroCnj: { conclusao, sinais } }, de src/identidade.js.
+function consolidar(fontes, nomeAutorizado, identidades = {}) {
   const alertas = []
   const alerta = (fonte, codigo, mensagem) => alertas.push({ fonte, codigo, mensagem })
   const resumo = {}
@@ -56,15 +57,19 @@ function consolidar(fontes, nomeAutorizado) {
   if (fontes.judicial?.situacao === 'ok') {
     const vistos = new Set()
     const grupos = { autor: [], reu: [], outros: [] }
-    let possiveisHomonimos = 0
+    let possiveisHomonimos = 0, homonimosProvaveis = 0
     for (const p of fontes.judicial.dados.processos) {
       const chave = `${p.numeroCnj}|${normalizarNome(p.polo)}`
       if (vistos.has(chave)) continue
       vistos.add(chave)
-      const revisarIdentidade = (Boolean(p.parteNome) && ![nomeReferencia, nomeAutorizado].map(chaveNome).includes(chaveNome(p.parteNome))) ||
-        (p.identificadoPor !== undefined && p.identificadoPor !== 'cpf')
+      const identidade = identidades[p.numeroCnj]
+      // CPF do titular no texto do processo, ou conferência de uma pessoa, encerram a dúvida.
+      const resolvida = identidade?.sinais.some(s => ['cpf_no_texto', 'conferido_na_revisao'].includes(s))
+      const revisarIdentidade = !resolvida && ((Boolean(p.parteNome) && ![nomeReferencia, nomeAutorizado].map(chaveNome).includes(chaveNome(p.parteNome))) ||
+        (p.identificadoPor !== undefined && p.identificadoPor !== 'cpf'))
       if (revisarIdentidade) possiveisHomonimos++
-      grupos[poloDe(p.polo)].push({ ...p, revisarIdentidade })
+      if (revisarIdentidade && identidade?.conclusao === 'homonimo_provavel') homonimosProvaveis++
+      grupos[poloDe(p.polo)].push({ ...p, revisarIdentidade, ...(identidade ? { identidade: identidade.conclusao } : {}) })
     }
     const cobertura = fontes.judicial.dados.cobertura
     resumo.judicial = { completo: fontes.judicial.dados.completo, quantidade: vistos.size, ...grupos, ...(cobertura ? { cobertura } : {}) }
@@ -74,7 +79,8 @@ function consolidar(fontes, nomeAutorizado) {
       if (c.certidao?.consta) alerta('judicial', 'acao_trabalhista', `A certidão do ${c.tribunal} é positiva: consta ação trabalhista. A lista não é obtida pelo CPF; ler a certidão e conferir com o titular.`)
     }
     if (!fontes.judicial.dados.completo) alerta('judicial', 'cobertura_parcial', 'Nem todas as consultas ou páginas de resultados foram obtidas: a lista pode estar incompleta.')
-    if (possiveisHomonimos) alerta('judicial', 'possivel_homonimo', `${possiveisHomonimos} processo(s) com nome de parte diferente: possível homônimo, conferir.`)
+    if (possiveisHomonimos) alerta('judicial', 'possivel_homonimo', `${possiveisHomonimos} processo(s) com identidade a conferir (achado só pelo nome ou com nome de parte diferente): possível homônimo.`)
+    if (homonimosProvaveis) alerta('judicial', 'homonimo_provavel', `${homonimosProvaveis} processo(s) trazem, junto do nome, o CPF de outra pessoa: provável homônimo. Conferir e, se for o caso, descartar.`)
     const cobrancas = grupos.reu.filter(p => COBRANCA.test(normalizarNome(p.classe)))
     if (cobrancas.length) alerta('judicial', 'reu_em_cobranca', `${cobrancas.length} processo(s) em que o titular é réu em cobrança, execução ou despejo: conferir valor e situação.`)
     if (grupos.autor.length && !grupos.reu.length && !grupos.outros.length) alerta('judicial', 'somente_autor', 'Em todos os processos encontrados o titular é autor (foi quem entrou com a ação).')
