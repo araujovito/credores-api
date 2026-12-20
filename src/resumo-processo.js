@@ -14,34 +14,73 @@ const { chaveNome } = require('./cpf')
 // outros caracteres de duas unidades), sem acento e em maiúsculas: a posição
 // achada aqui vale no texto original.
 const plano = t => String(t ?? '').replace(/[\s\S]/g, c => { const x = (c.normalize('NFD')[0] || c).toUpperCase(); return x.length === 1 ? x : c })
-// Citações (ementa, sentença transcrita) não são a decisão: viram espaços, no mesmo comprimento.
-const semCitacoes = t => t.replace(/"[^"]{0,1500}"|\u201c[^\u201d]{0,1500}\u201d/g, m => ' '.repeat(m.length))
+// Citações (ementa, sentença transcrita) não são a decisão: viram espaços, no mesmo comprimento. Aspas duplas,
+// simples e tipográficas; a aspa tem de abrir colada à palavra seguinte e fechar colada à anterior, para que
+// uma aspa perdida não engula o dispositivo.
+const RE_CITACAO = /(?<![A-Z0-9])"(?=\S)[^"]{0,1500}?(?<=\S)"(?![A-Z0-9])|\u201c[^\u201d]{0,1500}\u201d|(?<![A-Z0-9])'(?=\S)[^']{0,1500}?(?<=\S)'(?![A-Z0-9])|\u2018[^\u2019]{0,1500}\u2019/g
+const semCitacoes = t => t.replace(RE_CITACAO, m => ' '.repeat(m.length))
 
-// Pedaços das expressões. X: qualquer coisa dentro da mesma frase (o ponto de "art. 487" e de número não a encerra).
-const X = '(?:[^.;]|(?<=\\d)\\.(?=\\d)|(?<=\\bART)\\.)'
+// Pedaços das expressões. X: qualquer coisa dentro da mesma frase; o ponto de número, de "art." e de
+// abreviação ("S.A.", "LTDA.", "fls.") não a encerra.
+const X = '(?:[^.;]|(?<=\\d)\\.(?=\\d)|(?<=\\b(?:ARTS?|LTDA|CIA|FLS?|INC|N|S|S\\.A|DRA?|SRA?))\\.)'
 // "JULGO", "julgar" (dispositivo trabalhista e de acórdão), com fundamento intercalado entre vírgulas.
 const J = `\\b(?:JULGO|JULGAR|JULGA-SE)\\b(?:,${X}{0,120}?,)?\\s+`
+const ADV = '(?:(?:TOTALMENTE|INTEIRAMENTE|INTEGRALMENTE|LIMINARMENTE)\\s+)?'
 // O verbo é exigido: "sob pena de extinção, art. 485" num despacho não extingue nada.
 const EXT = '\\b(?:(?:JULGO|DECLARO)\\s+EXTINT[AO]|EXTINGO)\\b'
+// Extinção ou desistência só quanto a uma das partes: o processo continua.
+const SO_EM_PARTE = '\\b(?:EM\\s+RELACAO\\s+A(?:O|OS|S)?|QUANTO\\s+A(?:O|OS|S)?|SOMENTE\\s+EM|APENAS\\s+EM|PROSSIGA|PROSSEGUIMENTO)\\b'
 // "JULGO PROCEDENTES os embargos / a impugnação / a reconvenção": o objeto é um incidente, não o pedido da ação.
 const NAO_INCIDENTE = '(?!\\s+(?:OS?|AS?)\\s+(?:PRESENTES?\\s+)?(?:EMBARGOS|IMPUGNACAO|RECONVENCAO|PEDIDO\\s+CONTRAPOSTO|PEDIDO\\s+RECONVENCIONAL|EXCECAO|INCIDENTE|DENUNCIACAO|OPOSICAO))'
-const re = fonte => new RegExp(fonte)
+// Forma de ementa ("RECURSO CONHECIDO E PROVIDO") só vale em texto de acórdão ou decisão de relator: num
+// despacho ela costuma ser jurisprudência citada.
+const DE_TRIBUNAL = /\b(?:ACORDAM|ACORDAO|VOTO|MONOCRATICA|EMENTA|RELATORA?)\b/
+const re = fonte => new RegExp(fonte, 'g')
 
-// Na ordem em que são testados: o mais específico primeiro.
+// Na ordem em que são testados: o mais específico primeiro. O quarto campo, quando há, é uma condição sobre o texto inteiro.
 const DESFECHOS = [
-  ['acordo', 'Acordo homologado', re('(?<!\\bNAO\\s)(?<!\\bDEIXO\\s+DE\\s)\\bHOMOLOGO\\b(?![^.;]{0,90}?\\b(?:CALCULOS?|LAUDO|PROJETO|CONTAS?|DESISTENCIA|RENUNCIA)\\b)[^.;]{0,90}?\\b(?:ACORDO|TRANSACAO|CONCILIACAO|AUTOCOMPOSICAO)\\b')],
-  ['desistencia', 'Desistência homologada', re('(?<!\\bNAO\\s)\\bHOMOLOGO\\b[^.;]{0,60}?\\bDESISTENCIA\\b(?!\\s+D[OA]S?\\s+(?:RECURSO|APELACAO|AGRAVO|EMBARGOS|PRAZO|OITIVA|TESTEMUNHAS?|PROVA|PERICIA|DEPOIMENTO))')],
-  // Dois pedidos (principal e contraposto, reconvenção, embargos) com resultados opostos: não dá para dizer o lado.
-  ['misto', 'Pedidos julgados em sentidos diferentes', re(`${J}(?:TOTALMENTE\\s+)?PROCEDENTES?\\b${X}{0,160}?\\bIMPROCEDENTES?\\b|${J}(?:TOTALMENTE\\s+)?IMPROCEDENTES?\\b${X}{0,160}?\\bPROCEDENTES?\\b`)],
-  ['procedente_em_parte', 'Pedido procedente em parte', re(`${J}(?:PARCIALMENTE\\s+PROCEDENTES?|PROCEDENTES?,?\\s+EM\\s+PARTE)|\\bPROCEDENTES?\\s+EM\\s+PARTE\\s+OS?\\s+PEDIDOS?`)],
-  ['improcedente', 'Pedido improcedente', re(`${J}(?:TOTALMENTE\\s+)?IMPROCEDENTES?\\b${NAO_INCIDENTE}`)],
-  ['procedente', 'Pedido procedente', re(`${J}(?:TOTALMENTE\\s+)?PROCEDENTES?\\b${NAO_INCIDENTE}`)],
-  ['execucao_extinta', 'Execução extinta', re(`${EXT}\\s+(?:A\\s+|O\\s+)?(?:PRESENTE\\s+)?(?:EXECUCAO|CUMPRIMENTO\\s+DE\\s+SENTENCA|FEITO\\s+EXECUTIVO)|${EXT}[^.;]{0,120}?\\bART(?:IGO)?S?\\.?\\s*92[45]\\b`)],
-  ['extinto_sem_merito', 'Extinto sem julgamento do mérito', re(`${EXT}(?![^.;]{0,80}?\\b(?:EM\\s+RELACAO\\s+A|QUANTO\\s+A|SOMENTE\\s+EM|APENAS\\s+EM)\\b)[^.;]{0,160}?(?:SEM\\s+(?:RESOLUCAO|JULGAMENTO|EXAME|APRECIACAO)\\s+D[EO]\\s+MERITO|\\bART(?:IGO)?S?\\.?\\s*485\\b)`)],
-  // Recurso: por último. Provido muda a decisão anterior (não se desce até ela); desprovido a mantém.
-  ['recurso_provido', 'Recurso provido (a decisão anterior foi alterada)', re('\\b(?:DOU|DAR|DA-SE|DEU|DERAM)(?:-LHE|-SE)?\\s+(?:PARCIAL\\s+)?PROVIMENTO\\b')],
-  ['recurso_desprovido', 'Recurso não provido (a decisão anterior foi mantida)', re('\\b(?:NEGO|NEGAR|NEGA-SE|NEGOU|NEGARAM)(?:-LHE|-SE)?\\s+PROVIMENTO\\b')],
+  // Entre HOMOLOGO e o acordo não pode haver outro objeto (cálculos, honorários, desistência); depois dele, pode ("…bem como a renúncia ao prazo").
+  ['acordo', 'Acordo homologado', re('(?<!\\bNAO\\s)(?<!\\bDEIXO\\s+DE\\s)\\bHOMOLOGO\\b(?:(?!\\b(?:CALCULOS?|LAUDO|PROJETO|CONTAS?|DESISTENCIA|RENUNCIA|HONORARIOS|PENHORA|ARREMATACAO|DESIGNO|REDESIGNO)\\b)[^.;]){0,90}?\\b(?:ACORDO|TRANSACAO|CONCILIACAO|AUTOCOMPOSICAO)\\b')],
+  ['desistencia', 'Desistência homologada', re(`(?<!\\bNAO\\s)\\bHOMOLOGO\\b[^.;]{0,60}?\\bDESISTENCIA\\b(?!\\s+D[OA]S?\\s+(?:RECURSO|APELACAO|AGRAVO|EMBARGOS|PRAZO|OITIVA|TESTEMUNHAS?|PROVA|PERICIA|DEPOIMENTO|PENHORA|ARRESTO|BLOQUEIO|LEILAO|PEDIDO\\s+DE))(?![^.;]{0,80}?${SO_EM_PARTE})`)],
+  ['reconhecimento_do_pedido', 'Pedido reconhecido pelo réu', re('\\bHOMOLOGO\\b[^.;]{0,40}?\\bRECONHECIMENTO\\s+(?:JURIDICO\\s+)?D[AO]\\s+(?:PROCEDENCIA\\s+D[OA]\\s+)?PEDIDO\\b')],
+  ['renuncia', 'Renúncia ao direito homologada', re('\\bHOMOLOGO\\b[^.;]{0,40}?\\bRENUNCIA\\b[^.;]{0,40}?\\b(?:DIREITO|PRETENSAO)\\b')],
+  // Dois pedidos ou dois réus com resultados opostos: não dá para dizer o lado.
+  ['misto', 'Pedidos julgados em sentidos diferentes', re(`${J}${ADV}PROCEDENTES?\\b${X}{0,160}?\\bIMPROCEDENTES?\\b|${J}${ADV}IMPROCEDENTES?\\b${X}{0,160}?\\bPROCEDENTES?\\b`)],
+  ['procedente_em_parte', 'Pedido procedente em parte', re(`${J}(?:PARCIALMENTE\\s+PROCEDENTES?|PROCEDENTES?,?\\s+EM\\s+PARTE)|\\b(?:ACOLHO|ACOLHER|ACOLHE-SE)\\s+(?:EM\\s+PARTE|PARCIALMENTE)\\s+OS?\\s+PEDIDOS?\\b(?!\\s+DE\\b)`)],
+  ['improcedente', 'Pedido improcedente', re(`${J}${ADV}IMPROCEDENTES?\\b${NAO_INCIDENTE}|\\b(?:REJEITO|REJEITAR|REJEITA-SE)\\s+(?:TODOS\\s+)?OS\\s+PEDIDOS\\b(?!\\s+(?:DE\\b|CONTRAPOSTOS?|RECONVENCIONA))`)],
+  ['procedente', 'Pedido procedente', re(`${J}${ADV}PROCEDENTES?\\b${NAO_INCIDENTE}`)],
+  ['prescricao', 'Prescrição ou decadência reconhecida', re('(?<!\\bNAO\\s)\\b(?:PRONUNCIO|RECONHECO|DECLARO)\\s+A\\s+(?:PRESCRICAO|DECADENCIA)\\b(?!\\s+(?:PARCIAL|QUINQUENAL|DAS\\s+PARCELAS|DOS\\s+CREDITOS\\s+ANTERIORES))')],
+  ['execucao_extinta', 'Execução extinta', re(`${EXT}\\s+(?:A\\s+|O\\s+)?(?:PRESENTE\\s+)?(?:PROCESSO\\s+DE\\s+)?(?:EXECUCAO|CUMPRIMENTO\\s+DE\\s+SENTENCA|FEITO\\s+EXECUTIVO)|${EXT}[^.;]{0,120}?\\bART(?:IGO)?S?\\.?\\s*92[45]\\b`)],
+  ['extinto_sem_merito', 'Extinto sem julgamento do mérito', re(`${EXT}(?![^.;]{0,80}?${SO_EM_PARTE})[^.;]{0,160}?(?:SEM\\s+(?:RESOLUCAO|JULGAMENTO|EXAME|APRECIACAO|ANALISE)\\s+D[EO]\\s+MERITO|SEM\\s+RESOLVER\\s+O\\s+MERITO|\\bART(?:IGO)?S?\\.?\\s*485\\b)`)],
+  // Recurso: por último. Provido muda a decisão anterior (não se desce até ela); desprovido ou não conhecido a mantém.
+  ['recurso_provido', 'Recurso provido (a decisão anterior foi alterada)', re('\\b(?:DOU|DAR|DA-SE|DEU|DERAM)(?:-LHES?|-SE)?\\s+(?:PARCIAL\\s+)?PROVIMENTO\\b')],
+  ['recurso_provido', 'Recurso provido (a decisão anterior foi alterada)', re('\\bRECURSOS?\\s+(?:CONHECIDOS?\\s+E\\s+)?(?:PARCIALMENTE\\s+)?PROVIDOS?\\b'), DE_TRIBUNAL],
+  ['recurso_desprovido', 'Recurso não provido (a decisão anterior foi mantida)', re('\\b(?:NEGO|NEGAR|NEGA-SE|NEGOU|NEGARAM)(?:-LHES?|-SE)?\\s+(?:PROVIMENTO|SEGUIMENTO)\\b|\\bNAO\\s+CONHEC(?:O|ER)\\s+D[OA]S?\\s+(?:RECURSO|APELACAO|AGRAVO)\\b')],
+  ['recurso_desprovido', 'Recurso não provido (a decisão anterior foi mantida)', re('\\bRECURSOS?\\s+(?:CONHECIDOS?\\s+E\\s+)?(?:DESPROVIDOS?|IMPROVIDOS?|NAO\\s+(?:PROVIDOS?|CONHECIDOS?))\\b'), DE_TRIBUNAL],
 ]
+// Julgamento do pedido: o relatório de um acórdão repete a sentença recorrida ("julgou procedentes em parte…")
+// antes do dispositivo. Entre estes tipos vale a ÚLTIMA ocorrência no texto, não a primeira por ordem de tipo.
+const JULGAMENTO = new Set(['misto', 'procedente_em_parte', 'improcedente', 'procedente'])
+const primeira = (expressao, t) => { expressao.lastIndex = 0; return expressao.exec(t) }
+function ultima(expressao, t) { let m = null; for (const x of t.matchAll(expressao)) m = x; return m }
+// Devolve [tipo, rotulo, casamento] do desfecho do texto (já plano e sem citações), ou null.
+function acharDesfecho(t) {
+  let julgado = false
+  for (const [tipo, rotulo, expressao, exige] of DESFECHOS) {
+    if (exige && !exige.test(t)) continue
+    if (!JULGAMENTO.has(tipo)) { const m = primeira(expressao, t); if (m) return [tipo, rotulo, m]; continue }
+    if (julgado) continue
+    julgado = true
+    let melhor = null
+    for (const [tipoJ, rotuloJ, expressaoJ] of DESFECHOS.filter(d => JULGAMENTO.has(d[0]))) {
+      const m = ultima(expressaoJ, t)
+      // Empate de posição (o misto começa no mesmo "JULGO" do simples): fica o primeiro da ordem.
+      if (m && (!melhor || m.index > melhor[2].index)) melhor = [tipoJ, rotuloJ, m]
+    }
+    if (melhor) return melhor
+  }
+  return null
+}
 // Nome do último andamento do DataJud, quando não há texto publicado. Nomes de
 // recurso, de pedido contraposto ou negativos ("sem acordo") não contam.
 const ANDAMENTO_FORA = /\b(RECURSO|CONTRAPOSTO|RECONVENCAO|NAO|SEM ACORDO|AUDIENCIA)\b/
@@ -57,19 +96,22 @@ const ROTULO = Object.fromEntries(DESFECHOS.map(([tipo, rotulo]) => [tipo, rotul
 function paraOTitular(tipo, polo) {
   const autor = polo === 'Autor', reu = polo === 'Réu'
   if (!autor && !reu) return 'indefinido'
-  if (tipo === 'procedente') return autor ? 'favoravel' : 'desfavoravel'
-  if (tipo === 'improcedente') return autor ? 'desfavoravel' : 'favoravel'
+  if (tipo === 'procedente' || tipo === 'reconhecimento_do_pedido') return autor ? 'favoravel' : 'desfavoravel'
+  // Prescrição e renúncia ao direito encerram o pedido contra quem o fez.
+  if (tipo === 'improcedente' || tipo === 'prescricao' || tipo === 'renuncia') return autor ? 'desfavoravel' : 'favoravel'
   if (tipo === 'procedente_em_parte') return 'parcial'
   return 'indefinido'
 }
 
-// Do trecho guardado saem e-mail, telefone, RG e qualquer sequência de 11 dígitos (CPF sem pontuação, de quem
+// Do trecho guardado saem e-mail, telefone, RG e qualquer sequência de 11 dígitos em forma de CPF (de quem
 // for): ele serve para mostrar a decisão, não para identificar pessoas.
 const semDadosDeContato = t => t
-  .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[e-mail omitido]')
-  .replace(/\(?\b\d{2}\)?\s?9?\d{4}[-\s]\d{4}\b/g, '[telefone omitido]')
-  .replace(/\bRG\b[^0-9]{0,15}[\dxX.\-]{5,14}/gi, 'RG [omitido]')
-  .replace(/(?<![\d.\-])\d{3}[ .]?\d{3}[ .]?\d{3}[ -]?\d{2}(?![\d.\-])/g, '[número omitido]')
+  .replace(/(?<![\w.+-])[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+/g, '[e-mail omitido]')
+  .replace(/(?:\(0?\d{2}\)\s?|\b0?\d{2}\s)?(?<![\d.\/-])9?\s?\d{4}-\d{4}\b(?![.\/-]\d)|\(0?\d{2}\)\s?9?\s?\d{4}\s\d{4}\b/g, '[telefone omitido]')
+  .replace(/\b(?:RG|IDENTIDADE)\b(?:\s*(?:n[º°o.]*|:))?\s*\d[\dxX.\-]{4,13}/gi, m => `${m.split(/\s/)[0]} [omitido]`)
+  .replace(/(?<![\d.\-])\d{3}[ .]?\d{3}[ .]?\d{3}\s?[-\u2010-\u2015\u2212\/ ]?\s?\d{2}(?![\d.\-])/g, '[número omitido]')
+// Fim de frase: ponto ou ponto e vírgula seguido de espaço, fora de abreviação ("art.", "fls.", "S.A.", "LTDA.").
+const RE_FIM_DE_FRASE = /(?<!\b(?:arts?|fls?|n|s|ltda|cia|dra?|sra?))(?<!\bS\.A)[.;](?=\s|$)/i
 
 // O dispositivo fica no fim da decisão: de texto muito longo examina-se só o final.
 const EXAMINADO = 40_000
@@ -77,18 +119,19 @@ function desfechoNoTexto(pub, polo) {
   const original = String(pub?.texto ?? '').normalize('NFC')
   const desloc = Math.max(0, original.length - EXAMINADO)
   const t = semCitacoes(plano(original.slice(desloc)))
-  for (const [tipo, rotulo, expressao] of DESFECHOS) {
-    const m = expressao.exec(t)
-    if (!m) continue
-    // O trecho vai até o fim da frase do dispositivo (no máximo 200 caracteres depois): a qualificação das
-    // partes e o resto da decisão não precisam ficar guardados.
-    const depois = desloc + m.index + m[0].length
-    const fimDaFrase = /(?<!\bart)(?<!\d)[.;](?=\s|$)/i.exec(original.slice(depois, depois + 200))
-    const inicio = desloc + Math.max(0, m.index - 60), fim = Math.min(original.length, fimDaFrase ? depois + fimDaFrase.index + 1 : depois + 200)
-    const trecho = semDadosDeContato(`${inicio ? '…' : ''}${original.slice(inicio, fim).trim()}${fim < original.length ? '…' : ''}`)
-    return { tipo, rotulo, paraOTitular: paraOTitular(tipo, polo), base: 'publicacao', data: pub.data ?? null, documento: pub.documento ?? pub.tipo ?? null, trecho }
-  }
-  return null
+  const achado = acharDesfecho(t)
+  if (!achado) return null
+  const [tipo, rotulo, m] = achado
+  // O trecho vai até o fim da frase do dispositivo (no máximo 200 caracteres depois, sem cortar palavra ou
+  // número ao meio): a qualificação das partes e o resto da decisão não precisam ficar guardados.
+  const depois = desloc + m.index + m[0].length
+  const resto = original.slice(depois, depois + 200)
+  const fimDaFrase = RE_FIM_DE_FRASE.exec(resto)
+  const corte = fimDaFrase ? fimDaFrase.index + 1 : depois + 200 >= original.length ? resto.length : Math.max(0, resto.search(/\s\S*$/))
+  const inicio = desloc + Math.max(0, m.index - 60), fim = Math.min(original.length, depois + corte)
+  const trecho = semDadosDeContato(`${inicio ? '…' : ''}${original.slice(inicio, fim).trim()}${fim < original.length ? '…' : ''}`)
+  return { tipo, rotulo, paraOTitular: paraOTitular(tipo, polo), base: 'publicacao', data: pub.data ?? null, documento: pub.documento ?? pub.tipo ?? null, trecho }
+
 }
 
 function desfechoDe(publicacoes = [], ultimoMovimento = null, polo = null) {

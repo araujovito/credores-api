@@ -347,3 +347,67 @@ test('trecho do desfecho: vai até o fim da frase e sem e-mail, telefone, RG ou 
   for (const x of ['12.345.678-9', '11144477735', 'joao@exemplo.com', '99999-8888', 'Rua das Flores']) assert.ok(!d.trecho.includes(x), x)
   assert.ok(d.trecho.includes('R$ 5.000,00'))
 })
+
+test('desfecho estimado (rodada 6): vários réus, relatório × dispositivo, aspas, classes novas, ementa e trecho', () => {
+  const { desfechoDe } = require('../src/resumo-processo')
+  const um = (texto, polo) => { const d = desfechoDe([{ data: '2026-01-10', texto }], null, polo); return d ? `${d.tipo}/${d.paraOTitular}` : null }
+  const casos = [
+    ['Autor', 'JULGO PROCEDENTE EM PARTE o pedido, para condenar o réu a pagar R$ 1.234,56, e IMPROCEDENTE o pedido de danos morais.', 'misto/indefinido'],
+    ['Réu', 'JULGO PROCEDENTES OS PEDIDOS para: a) declarar a inexistência do débito; b) condenar a ré a pagar R$ 3.000,00.', 'procedente/desfavoravel'],
+    ['Réu', 'JULGO EXTINTA a presente execução fiscal, com fulcro no art. 924, inciso II, do CPC.', 'execucao_extinta/indefinido'],
+    ['Réu', 'Reconheço a prescrição intercorrente e, por consequência, JULGO EXTINTO o processo, com resolução do mérito, art. 487, II, do CPC c/c art. 40, § 4º, da LEF.', 'prescricao/favoravel'],
+    ['Réu', 'pronuncio a prescrição da pretensão autoral e julgo extinto o feito com resolução de mérito.', 'prescricao/favoravel'],
+    ['Autor', 'decide a 5ª Vara do Trabalho julgar PARCIALMENTE PROCEDENTE a reclamação ajuizada em face de EMPRESA UM LTDA.', 'procedente_em_parte/parcial'],
+    ['Autor', 'resolve o Juízo ACOLHER EM PARTE os pedidos.', 'procedente_em_parte/parcial'],
+    ['Autor', 'julgo IMPROCEDENTE a reclamação trabalhista.', 'improcedente/desfavoravel'],
+    ['Autor', 'decido REJEITAR os pedidos formulados na inicial.', 'improcedente/desfavoravel'],
+    ['Autor', 'JULGO PROCEDENTE o pedido para DECRETAR O DIVÓRCIO do casal.', 'procedente/favoravel'],
+    ['Réu', 'HOMOLOGO, para que produza seus jurídicos efeitos, o acordo de alimentos, art. 487, III, b.', 'acordo/indefinido'],
+    ['Réu', 'HOMOLOGO o reconhecimento da procedência do pedido, na forma do art. 487, III, a.', 'reconhecimento_do_pedido/desfavoravel'],
+    ['Autor', 'HOMOLOGO a renúncia ao direito sobre o qual se funda a ação.', 'renuncia/desfavoravel'],
+    ['Réu', 'ACORDAM os Desembargadores, por unanimidade, em negar provimento ao recurso.', 'recurso_desprovido/indefinido'],
+    ['Réu', 'EMENTA. APELAÇÃO. SENTENÇA REFORMADA. RECURSO CONHECIDO E PROVIDO.', 'recurso_provido/indefinido'],
+    ['Réu', 'Decisão monocrática. Não conheço do recurso, por intempestivo.', 'recurso_desprovido/indefinido'],
+    ['Réu', 'ACÓRDÃO. Sentença mantida. RECURSO CONHECIDO E DESPROVIDO.', 'recurso_desprovido/indefinido'],
+    // A mesma forma de ementa, citada num despacho, não é decisão deste processo.
+    ['Réu', 'Nesse sentido a jurisprudência: recurso conhecido e provido. Intime-se.', null],
+    ['Autor', 'com fundamento no art. 932, IV, do CPC, NEGO PROVIMENTO ao agravo de instrumento.', 'recurso_desprovido/indefinido'],
+    ['Autor', 'DOU PARCIAL PROVIMENTO ao recurso para reduzir a indenização para R$ 2.000,00.', 'recurso_provido/indefinido'],
+    ['Autor', 'ACORDAM em conhecer do recurso e dar-lhe parcial provimento para julgar parcialmente procedentes os pedidos.', 'procedente_em_parte/parcial'],
+    ['Réu', 'ACOLHO os embargos de declaração, com efeitos infringentes, para JULGAR IMPROCEDENTE o pedido inicial.', 'improcedente/favoravel'],
+    ['Réu', 'JULGO PROCEDENTE o pedido em relação ao réu BANCO UM S.A. e IMPROCEDENTE em relação à ré MARINA EXEMPLO.', 'misto/indefinido'],
+    ['Réu', 'JULGO IMPROCEDENTE o pedido formulado em face de EMPRESA DOIS LTDA. e PROCEDENTE o pedido em face de MARINA EXEMPLO.', 'misto/indefinido'],
+    ['Réu', 'JULGO EXTINTO o processo, sem resolução do mérito, em relação ao réu X (art. 485, VI) e determino o prosseguimento quanto aos demais.', null],
+    ['Autor', 'ante o exposto, julgo procedente o pedido inicial para condenar o réu ao pagamento de r$ 8.000,00.', 'procedente/favoravel'],
+    ['Autor', "a decisão agravada assim concluiu: 'JULGO PROCEDENTE o pedido'. Mantenho a decisão agravada por seus fundamentos.", null],
+    ['Autor', 'O autor sustenta que o contrato "de adesão é nulo. É o relatório. JULGO PROCEDENTE o pedido para declarar "nulo" o contrato.', 'procedente/favoravel'],
+    ['Réu', 'ATO ORDINATÓRIO. De ordem, fica a parte autora intimada a se manifestar.', null],
+    ['Réu', 'Cumpra-se o v. acórdão. Dê-se ciência às partes e arquivem-se.', null],
+    // O relatório do acórdão repete a sentença recorrida: vale o dispositivo, que vem depois.
+    ['Autor', 'Trata-se de apelação contra sentença que houve por bem julgar procedentes em parte os pedidos. Voto. DOU PROVIMENTO ao recurso do réu para julgar improcedentes os pedidos.', 'improcedente/desfavoravel'],
+    ['Autor', 'O juízo houve por bem julgar improcedente o pedido. ACORDAM em dar provimento ao recurso para julgar procedente o pedido.', 'procedente/favoravel'],
+    ['Réu', 'JULGO PROCEDENTES OS PRESENTES EMBARGOS DE TERCEIRO.', null],
+    ['Réu', 'JULGO EXTINTO O PROCESSO DE EXECUÇÃO pelo pagamento.', 'execucao_extinta/indefinido'],
+    ['Autor', 'JULGO EXTINTO O PROCESSO, sem apreciação do mérito, art. 51, I, da Lei 9.099/95.', 'extinto_sem_merito/indefinido'],
+    ['Autor', 'DECLARO EXTINTO o feito, sem análise do mérito.', 'extinto_sem_merito/indefinido'],
+    ['Autor', 'HOMOLOGO A DESISTÊNCIA em relação ao réu X e determino o prosseguimento do feito quanto aos demais.', null],
+    ['Autor', 'JULGO LIMINARMENTE IMPROCEDENTE o pedido, art. 332, § 1º, do CPC.', 'improcedente/desfavoravel'],
+    ['Réu', 'HOMOLOGO os honorários periciais propostos e designo audiência de conciliação.', null],
+    ['Réu', 'Homologo a desistência da penhora do veículo e determino o levantamento da restrição no RENAJUD.', null],
+    ['Réu', 'HOMOLOGO por sentença o acordo celebrado entre as partes, bem como a renúncia ao prazo recursal.', 'acordo/indefinido'],
+    ['Réu', 'HOMOLOGO a transação, conforme cálculos de fls. 30.', 'acordo/indefinido'],
+  ]
+  for (const [polo, texto, esperado] of casos) assert.equal(um(texto, polo), esperado, texto)
+  // Trecho: para no fim da frase mesmo terminada em número, não corta em "S.A." e não deixa telefone ou CPF em formato incomum.
+  const t1 = desfechoDe([{ data: null, texto: 'JULGO IMPROCEDENTE o pedido, art. 487, I, do CPC/2015. Intime-se JOAO TERCEIRO, CPF nº 111.444.777/35, (021) 99999-8888.' }], null, 'Autor').trecho
+  assert.ok(t1.includes('CPC/2015') && !t1.includes('JOAO') && !t1.includes('99999'))
+  const t2 = desfechoDe([{ data: null, texto: 'JULGO PROCEDENTE o pedido formulado em face de BANCO UM S.A. para condenar o réu ao pagamento de R$ 5.000,00. Custas pelo réu.' }], null, 'Autor').trecho
+  assert.ok(t2.includes('para condenar o réu') && t2.includes('R$ 5.000,00') && !t2.includes('Custas'))
+  const t3 = desfechoDe([{ data: null, texto: 'JULGO PROCEDENTE o pedido para condenar JOAO, identidade 12.345.678-9, CPF 111.444.777 - 35, tel (21) 9 9999-8888 e 2222-3333, no processo 5001234-12.2024.8.19.0001, Tema 660 RG, em 10/03/2026' }], null, 'Autor').trecho
+  for (const x of ['12.345.678-9', '777 - 35', '9999-8888', '2222-3333']) assert.ok(!t3.includes(x), x)
+  for (const x of ['5001234-12.2024.8.19.0001', 'Tema 660 RG', '10/03/2026']) assert.ok(t3.includes(x), x)
+  // Custo com entradas adversas.
+  const inicio = Date.now()
+  for (const t of ['\u201c'.repeat(200000), '"A '.repeat(60000), "'A ".repeat(60000), 'JULGO PROCEDENTE '.repeat(12000), 'HOMOLOGO a '.repeat(18000), 'a@'.repeat(100000)]) desfechoDe([{ data: null, texto: t }], null, 'Autor')
+  assert.ok(Date.now() - inicio < 4000, `levou ${Date.now() - inicio} ms`)
+})
