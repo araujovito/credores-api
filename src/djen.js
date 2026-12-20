@@ -90,13 +90,22 @@ function criarDjen(env = {}) {
   // publicado no diário; petições e documentos não aparecem aqui.
   async function publicacoesDoProcesso(digitos, { signal, maximo = 5, maxCaracteres = 6000, cpf, nomes = [] } = {}) {
     if (!/^\d{20}$/.test(digitos)) throw new ErroFonte('numero_invalido')
-    const url = new URL('/api/v1/comunicacao', base)
-    url.searchParams.set('numeroProcesso', digitos)
-    url.searchParams.set('itensPorPagina', '100')
-    const j = await lerJson(await requisitar(url, { cabecalhos: { 'user-agent': 'credores-api/1.0' }, signal }))
-    if (!Array.isArray(j?.items)) throw new ErroFonte('resposta_invalida')
+    // Processo longo passa de 100 publicações: lê até maxPaginas páginas (as
+    // mais recentes vêm primeiro); `completo` diz se leu todas.
+    const brutos = []
+    let completo = false
+    for (let pagina = 1; pagina <= maxPaginas; pagina++) {
+      const url = new URL('/api/v1/comunicacao', base)
+      url.searchParams.set('numeroProcesso', digitos)
+      url.searchParams.set('itensPorPagina', '100')
+      if (pagina > 1) url.searchParams.set('pagina', String(pagina))
+      const j = await lerJson(await requisitar(url, { cabecalhos: { 'user-agent': 'credores-api/1.0' }, signal }))
+      if (!Array.isArray(j?.items)) throw new ErroFonte('resposta_invalida')
+      brutos.push(...j.items)
+      if (j.items.length < 100) { completo = true; break }
+    }
     // A busca pode trazer parecidos: ficam só as do número exato e não canceladas.
-    const itens = j.items.filter(i => i && typeof i === 'object' && String(i.numero_processo ?? '').replace(/\D/g, '') === digitos && i.ativo !== false)
+    const itens = brutos.filter(i => i && typeof i === 'object' && String(i.numero_processo ?? '').replace(/\D/g, '') === digitos && i.ativo !== false)
       .sort((a, b) => String(b.data_disponibilizacao || '').localeCompare(String(a.data_disponibilizacao || '')))
     const partes = new Map()
     for (const i of itens) {
@@ -119,6 +128,7 @@ function criarDjen(env = {}) {
     }
     return {
       total: itens.length,
+      ...(completo ? {} : { totalParcial: true }),
       // Conferência de identidade em TODAS as publicações, não só nas guardadas; do texto fica só o resultado.
       ...(cpf ? sinaisNoTexto(itens.map(i => limpar(i.texto)), cpf, nomes) : {}),
       advogados: [...advogados.values()].slice(0, 15),

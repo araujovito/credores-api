@@ -424,7 +424,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
             const p = await djen.publicacoesDoProcesso(cnj.digitos, { signal: AbortSignal.timeout(30000), maximo: config.publicacoes.maxPorProcesso, maxCaracteres: config.publicacoes.maxCaracteres, cpf: titular.cpf, nomes: titular.nomes })
             // Para a conferência de identidade bastam partes, advogados e o resultado da leitura do texto;
             // o texto em si só fica com PUBLICACOES_DJEN ligado.
-            publicacoes[cnj.formatado] = { partes: p.partes, advogados: p.advogados ?? [], cpfNoTexto: p.cpfNoTexto ?? null, outroCpfJuntoAoNome: Boolean(p.outroCpfJuntoAoNome), totalPublicacoes: p.total,
+            publicacoes[cnj.formatado] = { partes: p.partes, advogados: p.advogados ?? [], cpfNoTexto: p.cpfNoTexto ?? null, outroCpfJuntoAoNome: Boolean(p.outroCpfJuntoAoNome), totalPublicacoes: p.total, ...(p.totalParcial ? { publicacoesParciais: true } : {}),
               ...(config.publicacoes.ativo ? { publicacoes: p.publicacoes } : {}) }
           } catch (e) {
             erro = e instanceof ErroFonte ? e.codigo : 'erro_fornecedor'

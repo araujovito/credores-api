@@ -279,3 +279,25 @@ test('publicações do processo: pelo número (inclusive TRT), partes, texto lim
     await assert.rejects(d.publicacoesDoProcesso('123'), e => e.codigo === 'numero_invalido')
   } finally { await fechar(s) }
 })
+
+test('publicações do processo: lê as páginas seguintes e avisa quando não leu todas', async () => {
+  const N = cnj('0100234', '2024', '8', '19', '0001')
+  const paginas = []
+  const s = http.createServer((req, res) => {
+    const pagina = Number(new URL(req.url, 'http://x').searchParams.get('pagina') || 1)
+    paginas.push(pagina)
+    const quantos = pagina < 3 ? 100 : 7
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify({ count: 207, items: Array.from({ length: quantos }, () => ({ ...publicacao(N, 'TJRJ', [['MARINA EXEMPLO', 'A']]), texto: 'Cite-se.', ativo: true })) }))
+  })
+  const url = await ouvir(s)
+  try {
+    const r = await criarDjen({ DJEN_URL: url }).publicacoesDoProcesso(digitos(N))
+    assert.deepEqual(paginas, [1, 2, 3])
+    assert.equal(r.total, 207)
+    assert.equal(r.totalParcial, undefined)
+    const curto = await criarDjen({ DJEN_URL: url, DJEN_MAX_PAGINAS: '2' }).publicacoesDoProcesso(digitos(N))
+    assert.equal(curto.total, 200)
+    assert.equal(curto.totalParcial, true)
+  } finally { await fechar(s) }
+})
