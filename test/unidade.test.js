@@ -259,3 +259,75 @@ test('contrato: campos opcionais com tipo errado são recusados; o relatório n�
   const html = relatorioHtml({ id: 'x', situacao: 'concluida', fontes: { financeiro: { situacao: 'ok', dados: { registros: [{ credor: 'Banco <b>', data: '2025-01-01', valorCentavos: 100, tipo: ruim }] } } }, resumo: {}, alertas: [] })
   assert.ok(html.includes('Banco &lt;b&gt;'))
 })
+
+test('desfecho estimado (rodada 5): negações, incidentes, dois pedidos, citações, recursos e custo', () => {
+  const { desfechoDe, resumirProcessoEmTexto } = require('../src/resumo-processo')
+  const um = (texto, polo) => { const d = desfechoDe([{ data: '2026-01-10', texto }], null, polo); return d ? `${d.tipo}/${d.paraOTitular}` : null }
+  const casos = [
+    ['Autor', 'JULGO PROCEDENTE o pedido para condenar o réu ao pagamento.', 'procedente/favoravel'],
+    ['Réu', 'JULGO IMPROCEDENTES os pedidos, na forma do art. 487, I, do CPC.', 'improcedente/favoravel'],
+    ['Réu', 'JULGO PARCIALMENTE PROCEDENTE o pedido.', 'procedente_em_parte/parcial'],
+    ['Réu', 'decide o Juízo julgar PROCEDENTES EM PARTE os pedidos.', 'procedente_em_parte/parcial'],
+    ['Autor', 'resolve o Juízo da Vara do Trabalho julgar IMPROCEDENTES os pedidos.', 'improcedente/desfavoravel'],
+    ['Autor', 'JULGO PROCEDENTE EM PARTE o pedido. HOMOLOGO, por sentença, o projeto.', 'procedente_em_parte/parcial'],
+    ['Autor', 'JULGO IMPROCEDENTE o pedido. Remeto o projeto para homologação pelo Juiz Togado, dispensada nova audiência de conciliação.', 'improcedente/desfavoravel'],
+    ['Réu', 'HOMOLOGO, por sentença, para que produza seus efeitos, o acordo celebrado, art. 487, III, b.', 'acordo/indefinido'],
+    ['Réu', 'HOMOLOGO a desistência da ação e JULGO EXTINTO o processo, art. 485, VIII.', 'desistencia/indefinido'],
+    ['Réu', 'Homologo a desistência do recurso interposto pelo réu.', null],
+    ['Autor', 'Homologo a desistência da oitiva da testemunha arrolada.', null],
+    ['Autor', 'HOMOLOGO os cálculos apresentados, ante a ausência de acordo entre as partes.', null],
+    ['Réu', 'Não havendo acordo, venham os autos conclusos.', null],
+    ['Réu', 'designo audiência para tentativa de conciliação e eventual homologação de acordo.', null],
+    ['Réu', 'Deixo de homologar o acordo de fls. 120.', null],
+    ['Autor', 'NÃO HOMOLOGO a transação noticiada.', null],
+    ['Réu', 'JULGO EXTINTA A EXECUÇÃO FISCAL, art. 924, II.', 'execucao_extinta/indefinido'],
+    ['Réu', 'EXTINGO a execução, nos termos do art. 924, II.', 'execucao_extinta/indefinido'],
+    ['Réu', 'EXTINGO o presente cumprimento de sentença pelo pagamento.', 'execucao_extinta/indefinido'],
+    ['Réu', 'Intime-se o exequente, sob pena de extinção, na forma do art. 485, III.', null],
+    ['Réu', 'o silêncio importará extinção pelo pagamento (art. 924, II).', null],
+    ['Autor', 'promova a citação, sob pena de extinção do processo sem resolução do mérito.', null],
+    ['Réu', 'INDEFIRO a petição inicial e JULGO EXTINTO o processo, sem resolução do mérito, art. 485, I.', 'extinto_sem_merito/indefinido'],
+    ['Réu', 'DEFIRO a tutela de urgência.', null],
+    ['Autor', 'JULGO PROCEDENTES os embargos monitórios e, por consequência, improcedente o pedido monitório.', 'misto/indefinido'],
+    ['Autor', 'REJEITO os embargos monitórios e JULGO PROCEDENTE o pedido monitório.', 'procedente/favoravel'],
+    ['Autor', 'JULGO IMPROCEDENTE a impugnação ao cumprimento de sentença.', null],
+    ['Autor', 'JULGO PROCEDENTES os embargos à execução para extinguir a execução.', null],
+    ['Autor', 'JULGO PROCEDENTE a reconvenção e IMPROCEDENTE o pedido inicial.', 'misto/indefinido'],
+    ['Autor', 'JULGO IMPROCEDENTE o pedido contraposto e PROCEDENTE o pedido principal.', 'misto/indefinido'],
+    ['Autor', 'JULGO PROCEDENTE o pedido de danos materiais e IMPROCEDENTE o de danos morais.', 'misto/indefinido'],
+    ['Autor', 'JULGO, com fundamento no art. 487, I, do CPC, PROCEDENTE o pedido.', 'procedente/favoravel'],
+    ['Réu', 'ACORDAM os Desembargadores em CONHECER do recurso e NEGAR-LHE PROVIMENTO.', 'recurso_desprovido/indefinido'],
+    ['Réu', 'DOU PROVIMENTO ao recurso para reformar a sentença e julgar improcedentes os pedidos.', 'improcedente/favoravel'],
+    ['Réu', 'CONHEÇO dos embargos de declaração e, no mérito, REJEITO-OS.', null],
+    ['Réu', 'a sentença, que assim dispôs: "JULGO PROCEDENTE o pedido". ACOLHO os embargos para julgar improcedente o pedido.', 'improcedente/favoravel'],
+    ['Réu', 'O autor requer seja julgado procedente o pedido. É o relatório. JULGO IMPROCEDENTE o pedido.', 'improcedente/favoravel'],
+    ['Réu', 'Nesse sentido: "Sentença que julgou extinto o processo sem resolução do mérito". Declaro saneado o feito.', null],
+    ['Réu', 'HOMOLOGO a transac\u0327a\u0303o e JULGO EXTINTA A EXECUC\u0327A\u0303O.', 'acordo/indefinido'],
+  ]
+  for (const [polo, texto, esperado] of casos) assert.equal(um(texto, polo), esperado, texto)
+  // Um despacho posterior que só cita o artigo não toma o lugar da sentença.
+  const seq = (pubs, polo = 'Autor') => desfechoDe(pubs.map(([data, texto]) => ({ data, texto })), null, polo)
+  assert.equal(seq([['2026-03-01', 'Intime-se, sob pena de extinção, art. 485, III.'], ['2026-01-10', 'JULGO PROCEDENTE o pedido.']]).tipo, 'procedente')
+  assert.equal(seq([['2026-03-01', 'Indefiro o pedido de homologação do acordo.'], ['2026-01-10', 'JULGO IMPROCEDENTE o pedido.']]).tipo, 'improcedente')
+  // Recurso provido: a sentença anterior não vale mais como desfecho. Não provido: vale, e fica marcado.
+  assert.equal(seq([['2026-06-01', 'ACORDAM em DAR PROVIMENTO ao recurso do réu.'], ['2026-01-10', 'JULGO PROCEDENTE o pedido.']]).tipo, 'recurso_provido')
+  const mantida = seq([['2026-06-01', 'ACORDAM em NEGAR PROVIMENTO ao recurso.'], ['2026-01-10', 'JULGO PROCEDENTE o pedido.']])
+  assert.deepEqual([mantida.tipo, mantida.paraOTitular, mantida.mantidaEmRecurso, mantida.data, mantida.recursoEm], ['procedente', 'favoravel', true, '2026-01-10', '2026-06-01'])
+  // Nome do último andamento: negativos e de recurso não contam.
+  const and = nome => desfechoDe([], { nome, data: '2026-01-01' }, 'Autor')?.tipo ?? null
+  assert.deepEqual(['Homologação de Transação', 'Audiência de conciliação realizada sem acordo', 'Não homologado o acordo', 'Homologação de Desistência de Recurso', 'Improcedência'].map(and), ['acordo', null, null, null, 'improcedente'])
+  // Posição do trecho com caracteres de duas unidades antes do dispositivo, e casamento depois de 100 mil caracteres.
+  const emoji = desfechoDe([{ data: null, texto: `${'😀'.repeat(70)} JULGO PROCEDENTE o pedido.` }], null, 'Autor')
+  assert.ok(emoji.trecho.includes('JULGO PROCEDENTE o pedido'))
+  assert.ok(desfechoDe([{ data: null, texto: `${'Relatório. '.repeat(11000)}JULGO PROCEDENTE o pedido.` }], null, 'Autor').trecho.includes('JULGO PROCEDENTE'))
+  // Texto adverso não trava a leitura.
+  const inicio = Date.now()
+  for (const t of ['HOMOLOGO'.repeat(25000), 'HOMOLOGO '.repeat(22000), 'JULGO, '.repeat(28000), 'EXTINGO a '.repeat(20000), '"'.repeat(200000)]) desfechoDe([{ data: null, texto: t }], null, 'Autor')
+  assert.ok(Date.now() - inicio < 3000, `levou ${Date.now() - inicio} ms`)
+  // Desfecho guardado malformado não derruba o resumo.
+  for (const d of [{ tipo: 'procedente' }, { tipo: 'procedente', rotulo: 7, data: {}, trecho: [] }, 'x', { tipo: 'constructor' }]) {
+    const r = resumirProcessoEmTexto({ numeroCnj: '1', polo: 'Autor' }, { desfechoLido: d }, [])
+    assert.ok(typeof r.texto === 'string')
+  }
+  assert.equal(resumirProcessoEmTexto({ numeroCnj: '1', polo: 'Autor' }, { desfechoLido: { tipo: 'procedente', rotulo: 7 } }, []).desfecho.rotulo, 'Pedido procedente')
+})
