@@ -243,6 +243,17 @@ test('identidade: CPF do titular no texto, CPF mascarado, CPF de outra pessoa ju
   assert.deepEqual(s('MARINA EXEMPLO DA SILVA ' + 'x'.repeat(150) + ' CPF 111.444.777-35'), { cpfNoTexto: null, outroCpfJuntoAoNome: false })
   // Números que não são CPF: processo, protocolo com dígito errado, telefone.
   assert.deepEqual(s('MARINA EXEMPLO DA SILVA proc 0001234-38.2025.8.19.0001 prot 12345678900 tel 21 99999-9999'), { cpfNoTexto: null, outroCpfJuntoAoNome: false })
+  // CPF que vem depois do nome mas é de outra pessoa: outra parte, advogado, nome maior que contém o do titular.
+  for (const t of ['EXEQUENTE: MARINA EXEMPLO DA SILVA EXECUTADO: JOSE OUTRO, CPF 111.444.777-35', 'MARINA EXEMPLO DA SILVA, por seu advogado (CPF 111.444.777-35)',
+    'MARINA EXEMPLO DA SILVA FILHO, CPF 111.444.777-35', 'ANA MARINA EXEMPLO DA SILVA, CPF 111.444.777-35', 'MARINA EXEMPLO DA SILVA tel 11144477735']) {
+    assert.deepEqual(s(t), { cpfNoTexto: null, outroCpfJuntoAoNome: false }, t)
+  }
+  // Partícula omitida no texto e qualificação por extenso ainda ligam o CPF ao nome.
+  assert.equal(s('RÉ: MARINA EXEMPLO SILVA, inscrita no CPF sob o nº 111.444.777-35').outroCpfJuntoAoNome, true)
+  // Formatos do CPF do titular: separadores e máscaras variadas.
+  for (const t of ['CPF n.529.982.247-25', 'CPF-529 982 247 25', '529.982.247/25', '529.982.247 - 25']) assert.equal(s(t).cpfNoTexto, 'completo', t)
+  for (const t of ['CPF 529.***.***-25', 'CPF ###.982.247-##']) assert.equal(s(t).cpfNoTexto, 'parcial', t)
+  assert.equal(s('proc 0001234-38.2025.8.19.0001 CNPJ 12.345.678/0001-95 RG 12.345.678-9').cpfNoTexto, null)
   // Os dois no mesmo processo: o CPF completo do titular prevalece.
   assert.deepEqual(s('MARINA EXEMPLO DA SILVA CPF 111.444.777-35 e MARINA EXEMPLO DA SILVA CPF 529.982.247-25'), { cpfNoTexto: 'completo', outroCpfJuntoAoNome: false })
 })
@@ -251,20 +262,32 @@ test('identidade: advogado em comum só conta com processo confirmado e parte co
   const { avaliarIdentidades } = require('../src/identidade')
   const adv = { nome: 'DR. EXEMPLO', oab: 'RJ12345' }, advBanco = { nome: 'DRA. BANCO', oab: 'SP999' }
   const titular = { nome: 'MARINA EXEMPLO', polo: 'Autor' }
-  const processos = [{ numeroCnj: 'A', identificadoPor: 'cpf' }, { numeroCnj: 'B', identificadoPor: 'nome' }, { numeroCnj: 'C', identificadoPor: 'nome' }, { numeroCnj: 'D', identificadoPor: 'nome' }]
+  const processos = [{ numeroCnj: '1', identificadoPor: 'cpf' }, { numeroCnj: '2', identificadoPor: 'nome' }, { numeroCnj: '3', identificadoPor: 'nome' }, { numeroCnj: '4', identificadoPor: 'nome' }]
   const r = avaliarIdentidades(processos, {
-    A: { partes: [titular, { nome: 'BANCO UM S A', polo: 'Réu' }], advogados: [adv, advBanco] },
-    B: { partes: [titular, { nome: 'LOJA DOIS LTDA', polo: 'Réu' }], advogados: [adv] },
-    C: { partes: [titular, { nome: 'Banco Um S.A.', polo: 'Réu' }], advogados: [advBanco] }, // mesmo banco: o advogado pode ser dele
-    D: { partes: [titular], advogados: [] },
+    1: { partes: [titular, { nome: 'BANCO UM S A', polo: 'Réu' }], advogados: [adv, advBanco] },
+    2: { partes: [titular, { nome: 'LOJA DOIS LTDA', polo: 'Réu' }], advogados: [adv] },
+    3: { partes: [titular, { nome: 'Banco Um S.A.', polo: 'Réu' }], advogados: [advBanco] }, // mesmo banco: o advogado pode ser dele
+    4: { partes: [titular], advogados: [adv] }, // sem parte contrária conhecida: não dá para saber de quem é o advogado
   }, {}, ['Marina Exemplo'])
-  assert.equal(r.A.conclusao, 'confirmado')
-  assert.equal(r.B.conclusao, 'provavel')
-  assert.deepEqual(r.B.advogadoEmComum, { nome: 'DR. EXEMPLO', oab: 'RJ12345', com: 'A' })
-  assert.equal(r.C.conclusao, 'sem_sinal')
-  assert.equal(r.D.conclusao, 'sem_sinal')
+  assert.equal(r[1].conclusao, 'confirmado')
+  assert.equal(r[2].conclusao, 'provavel')
+  assert.deepEqual(r[2].advogadoEmComum, { nome: 'DR. EXEMPLO', oab: 'RJ12345', com: '1' })
+  assert.equal(r[3].conclusao, 'sem_sinal')
+  assert.equal(r[4].conclusao, 'sem_sinal')
   // Entre dois processos não confirmados, advogado em comum não diz que são do titular.
-  const so = avaliarIdentidades(processos.slice(1, 3), { B: { partes: [titular], advogados: [adv] }, C: { partes: [titular], advogados: [adv] } }, {}, ['Marina Exemplo'])
-  assert.deepEqual([so.B.conclusao, so.C.conclusao], ['sem_sinal', 'sem_sinal'])
-  assert.equal(avaliarIdentidades(processos.slice(1, 2), {}, { B: { decisao: 'titular' } }).B.conclusao, 'confirmado')
+  const so = avaliarIdentidades(processos.slice(1, 3), { 2: { partes: [titular], advogados: [adv] }, 3: { partes: [titular], advogados: [adv] } }, {}, ['Marina Exemplo'])
+  assert.deepEqual([so[2].conclusao, so[3].conclusao], ['sem_sinal', 'sem_sinal'])
+  assert.equal(avaliarIdentidades(processos.slice(1, 2), {}, { 2: { decisao: 'titular' } })[2].conclusao, 'confirmado')
+})
+
+test('texto de publicação: limpeza linear, entidades uma vez só, sem marcação nem controles; CPF de terceiro ocultado', () => {
+  const { limparTexto } = require('../src/djen')
+  const { ocultarCpfsDeTerceiros } = require('../src/identidade')
+  assert.equal(limparTexto('<p>SENTEN&Ccedil;A</p> r&eacute;u &#xE9; &amp;lt;b&amp;gt; art. 5&ordm; <style>p{color:red}</style><script>alert(1)</script> valor < 1000 e prazo > 5 dias &#99999999; &lt;img src=x&gt; \u202e\u0007 fim'),
+    'SENTENÇA\nréu é &lt;b&gt; art. 5º valor < 1000 e prazo > 5 dias &#99999999; ‹img src=x> fim')
+  const inicio = Date.now()
+  for (const hostil of ['<'.repeat(200000), '\r'.repeat(200000), ' '.repeat(200000) + 'x', '<script>'.repeat(30000)]) limparTexto(hostil)
+  assert.ok(Date.now() - inicio < 2000, 'entrada malformada não trava o servidor')
+  assert.equal(ocultarCpfsDeTerceiros('AUTOR CPF 529.982.247-25 RÉU CPF 111.444.777-35 proc 0001234-38.2025.8.19.0001', '52998224725'),
+    'AUTOR CPF 529.982.247-25 RÉU CPF [CPF omitido] proc 0001234-38.2025.8.19.0001')
 })

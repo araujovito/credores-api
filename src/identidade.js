@@ -15,90 +15,144 @@
 const { normalizarCpf, chaveNome } = require('./cpf')
 
 const semAcento = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
-// 123.456.789-09, 12345678909 e as formas mascaradas (***.456.789-**, XXX.456.789-XX).
-const RE_CPF = /(?<![\d.*X-])(\d{3}|[*X]{3})\.?(\d{3})\.?(\d{3})-?(\d{2}|[*X]{2})(?![\d*X])/g
-const DISTANCIA = 100 // caracteres entre o fim do nome e o CPF para valer como "junto do nome"
+const soDigitos = n => String(n ?? '').replace(/\D/g, '')
+
+// CPF em quatro grupos (3-3-3-2), com ponto, espaço, barra ou hífen entre eles,
+// ou colado. Cada grupo pode vir mascarado (***, XXX, ###). Não começa no meio
+// de um número maior (processo, protocolo).
+const RE_CPF = /(?<![\d*X#])(?<![\d*X#][.\-/])(\d{3}|[*X#]{3})[. ]?(\d{3}|[*X#]{3})[. ]?(\d{3}|[*X#]{3})(?: ?[-/] ?| )?(\d{2}|[*X#]{2})(?![\d*X#])/g
+// Entre o nome e o CPF só pode haver isto para valer como "o CPF desta pessoa":
+// qualquer outra palavra (outro nome, "EXECUTADO", "ADVOGADO") quebra a ligação.
+const LIGACAO = new Set(['CPF', 'MF', 'CPFMF', 'N', 'NO', 'NUMERO', 'SOB', 'O', 'A', 'INSCRITO', 'INSCRITA', 'PORTADOR', 'PORTADORA', 'DO', 'DA', 'DE'])
+const DISTANCIA = 60
+// Palavra colada antes do nome: se não for uma destas, o nome é parte de um nome maior ("ANA FULANA DE TAL").
+const ANTES = new Set(('AUTOR AUTORA REU RE EXEQUENTE EXECUTADO EXECUTADA REQUERENTE REQUERIDO REQUERIDA RECLAMANTE RECLAMADO RECLAMADA IMPETRANTE IMPETRADO IMPETRADA ' +
+  'APELANTE APELADO APELADA AGRAVANTE AGRAVADO AGRAVADA EMBARGANTE EMBARGADO EMBARGADA RECORRENTE RECORRIDO RECORRIDA INTERESSADO INTERESSADA PARTE DEVEDOR DEVEDORA ' +
+  'CREDOR CREDORA INTIMADO INTIMADA SR SRA SENHOR SENHORA DE POR A O E DO DA AO PARA CONTRA FACE').split(' '))
+
+// Compara um CPF lido do texto (grupos, mascarados ou não) com o do titular.
+function compararCpf(grupos, cpf, original, antes) {
+  const doTitular = [cpf.slice(0, 3), cpf.slice(3, 6), cpf.slice(6, 9), cpf.slice(9)]
+  const visiveis = grupos.map((g, i) => (/^\d/.test(g) ? i : -1)).filter(i => i >= 0)
+  if (!visiveis.length) return null
+  if (visiveis.length === 4) {
+    const d = grupos.join('')
+    if (d === cpf) return 'completo'
+    // Onze dígitos sem pontuação e sem "CPF" antes podem ser telefone ou protocolo
+    // (1 em 100 números ao acaso tem dígito verificador de CPF): não contam contra.
+    const marcado = /[.\-/]/.test(original) || /CPF[^A-Z0-9]{0,12}$/.test(antes)
+    return normalizarCpf(d) && marcado ? 'outro' : null
+  }
+  if (visiveis.length < 2) return null // *** .***.***-25: pouco para afirmar algo
+  return visiveis.every(i => grupos[i] === doTitular[i]) ? 'parcial' : 'outro'
+}
+
+// Nome como aparece nos textos: palavras do nome na ordem, partículas
+// (de, da, dos...) opcionais, sem estar grudado em outra palavra.
+function padraoDoNome(nome) {
+  const palavras = chaveNome(nome).split(' ').filter(Boolean)
+  if (palavras.length < 2) return null
+  return new RegExp(`(?<![A-Z])${palavras.join("\\s+(?:(?:DE|DA|DO|DOS|DAS|E|D)[\\s']+)?")}(?![A-Z])`, 'g')
+}
 
 function sinaisNoTexto(textos, cpf, nomes) {
   let completo = false, parcial = false, outro = false
-  const padroes = [...new Set(nomes.map(n => semAcento(n).replace(/[^A-Z ]/g, ' ').trim().split(/\s+/).filter(Boolean).join('\\s+')).filter(p => p.includes('\\s+')))].map(p => new RegExp(p, 'g'))
+  const padroes = [...new Map(nomes.map(n => [chaveNome(n), padraoDoNome(n)])).values()].filter(Boolean)
   for (const bruto of textos) {
     const t = semAcento(bruto)
     const achados = []
     for (const m of t.matchAll(RE_CPF)) {
-      const inicio = /^\d/.test(m[1]) ? m[1] : null, fim = /^\d/.test(m[4]) ? m[4] : null
-      let tipo
-      if (inicio && fim) {
-        const d = normalizarCpf(m[1] + m[2] + m[3] + m[4])
-        if (!d) continue // 11 dígitos que não são CPF (protocolo, telefone)
-        tipo = d === cpf ? 'completo' : 'outro'
-      } else {
-        const bate = m[2] + m[3] === cpf.slice(3, 9) && (!inicio || inicio === cpf.slice(0, 3)) && (!fim || fim === cpf.slice(9))
-        tipo = bate ? 'parcial' : 'outro'
-      }
+      const tipo = compararCpf([m[1], m[2], m[3], m[4]], cpf, m[0], t.slice(Math.max(0, m.index - 16), m.index))
+      if (!tipo) continue
       if (tipo === 'completo') completo = true
       if (tipo === 'parcial') parcial = true
       achados.push({ pos: m.index, tipo })
     }
+    if (!achados.some(a => a.tipo === 'outro')) continue
     for (const p of padroes) {
       for (const m of t.matchAll(p)) {
+        const anterior = t.slice(Math.max(0, m.index - 30), m.index).match(/([A-Z]+) +$/)
+        if (anterior && !ANTES.has(anterior[1])) continue
         const depois = m.index + m[0].length
         const primeiro = achados.find(a => a.pos >= depois && a.pos - depois <= DISTANCIA)
-        if (primeiro?.tipo === 'outro') outro = true
+        if (primeiro?.tipo !== 'outro') continue
+        // "FULANO DE TAL FILHO, CPF…", "FULANO x BELTRANO, CPF…", "FULANO, por seu advogado (CPF…)": o CPF é de outra pessoa.
+        const entre = t.slice(depois, primeiro.pos).split(/[^A-Z0-9]+/).filter(Boolean)
+        if (entre.every(palavra => LIGACAO.has(palavra))) outro = true
       }
     }
   }
   return { cpfNoTexto: completo ? 'completo' : parcial ? 'parcial' : null, outroCpfJuntoAoNome: outro && !completo }
 }
 
+// Para o texto que fica guardado: CPF completo que não é o do titular é de
+// terceiro e não precisa ficar.
+function ocultarCpfsDeTerceiros(texto, cpf) {
+  return String(texto ?? '').replace(/(?<!\d)(?<!\d[.\-/])\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)/g, m => {
+    const d = soDigitos(m)
+    return d === cpf || !normalizarCpf(d) ? m : '[CPF omitido]'
+  })
+}
+
+// Parte contrária sem o tipo societário, para "BANCO UM S.A." e "Banco Um SA" serem a mesma.
+const chaveParte = nome => chaveNome(nome).replace(/\b(S A|SA|LTDA|ME|EPP|EIRELI|CIA|COMPANHIA|SOCIEDADE ANONIMA|LIMITADA)\b/g, ' ').replace(/\s+/g, ' ').trim()
+
 // processos: lista da fonte judicial; enriquecidos: { numero: { partes?, advogados?, cpfNoTexto?, outroCpfJuntoAoNome? } };
 // decisoes: { numero: { decisao: 'titular' } } (revisão); nomes: grafias do titular;
 // declarados: números que o titular declarou no termo (null = não houve declaração).
 function avaliarIdentidades(processos, enriquecidos = {}, decisoes = {}, nomes = [], declarados = null) {
-  const listaDeclarada = declarados?.length ? new Set(declarados) : null
+  // Os números chegam com ou sem máscara conforme o fornecedor: compara-se pelos dígitos.
+  const porDigitos = objeto => new Map(Object.entries(objeto ?? {}).map(([n, v]) => [soDigitos(n), v]))
+  const dados = porDigitos(enriquecidos), decididos = porDigitos(decisoes)
+  const listaDeclarada = declarados?.length ? new Set(declarados.map(soDigitos)) : null
   const doTitular = new Set(nomes.map(chaveNome).filter(Boolean))
   const porNumero = new Map()
   for (const p of processos) {
-    const e = enriquecidos[p.numeroCnj] ?? {}
-    const sinais = porNumero.get(p.numeroCnj)?.sinais ?? []
-    const por = s => { if (!sinais.includes(s)) sinais.push(s) }
+    const d = soDigitos(p.numeroCnj)
+    const e = dados.get(d) ?? {}
+    const v = porNumero.get(d) ?? { sinais: [], e, numeros: new Set() }
+    const por = s => { if (!v.sinais.includes(s)) v.sinais.push(s) }
+    v.numeros.add(p.numeroCnj)
     if ((p.identificadoPor ?? 'cpf') === 'cpf') por('identificado_por_cpf')
-    if (listaDeclarada?.has(p.numeroCnj) || p.identificadoPor === 'declaracao') por('declarado_pelo_titular')
-    if (decisoes[p.numeroCnj]?.decisao === 'titular') por('conferido_na_revisao')
+    if (listaDeclarada?.has(d) || p.identificadoPor === 'declaracao') por('declarado_pelo_titular')
+    if (decididos.get(d)?.decisao === 'titular') por('conferido_na_revisao')
     if (e.cpfNoTexto === 'completo') por('cpf_no_texto')
     if (e.cpfNoTexto === 'parcial') por('cpf_parcial_no_texto')
     if (e.outroCpfJuntoAoNome) por('outro_cpf_junto_ao_nome')
-    porNumero.set(p.numeroCnj, { sinais, e })
+    porNumero.set(d, v)
   }
   const CONFIRMA = ['identificado_por_cpf', 'declarado_pelo_titular', 'conferido_na_revisao', 'cpf_no_texto']
   const confirmado = v => v.sinais.some(s => CONFIRMA.includes(s))
-  const outrasPartes = e => new Set((e.partes ?? []).map(x => chaveNome(x.nome)).filter(k => k && !doTitular.has(k)))
+  const contrarias = e => new Set((e.partes ?? []).filter(x => !doTitular.has(chaveNome(x.nome))).map(x => chaveParte(x.nome)).filter(Boolean))
   // Advogado em comum com processo confirmado. O DJEN não diz de qual parte é o
-  // advogado: se os dois processos têm a mesma parte contrária (o mesmo banco,
-  // p. ex.), o advogado pode ser dela, e o sinal não conta.
-  const confirmados = [...porNumero].filter(([, v]) => confirmado(v))
+  // advogado: só conta quando os dois processos têm parte contrária conhecida e
+  // nenhuma em comum (senão o advogado pode ser dela, do mesmo banco p. ex.).
+  // Continua sendo indício: advogado de massa atende réus diferentes.
+  const confirmados = [...porNumero.values()].filter(confirmado)
   for (const v of porNumero.values()) {
     if (confirmado(v) || !v.e.advogados?.length) continue
-    const contrarias = outrasPartes(v.e)
-    for (const [outroNumero, c] of confirmados) {
+    const minhas = contrarias(v.e)
+    if (!minhas.size) continue
+    for (const c of confirmados) {
       const comum = (c.e.advogados ?? []).find(a => v.e.advogados.some(b => b.oab === a.oab))
-      if (!comum || !c.e.partes?.length || !v.e.partes?.length) continue
-      if ([...outrasPartes(c.e)].some(k => contrarias.has(k))) continue
+      const delas = contrarias(c.e)
+      if (!comum || !delas.size || [...delas].some(k => minhas.has(k))) continue
       v.sinais.push('advogado_em_comum')
-      v.advogadoEmComum = { nome: comum.nome, oab: comum.oab, com: outroNumero }
+      v.advogadoEmComum = { nome: comum.nome, oab: comum.oab, com: [...c.numeros][0] }
       break
     }
   }
   const saida = {}
-  for (const [numero, v] of porNumero) {
+  for (const v of porNumero.values()) {
     const conclusao = confirmado(v) ? 'confirmado'
       : v.sinais.includes('outro_cpf_junto_ao_nome') ? 'homonimo_provavel'
       : v.sinais.some(s => ['cpf_parcial_no_texto', 'advogado_em_comum'].includes(s)) ? 'provavel' : 'sem_sinal'
-    saida[numero] = { conclusao, sinais: v.sinais, ...(v.advogadoEmComum ? { advogadoEmComum: v.advogadoEmComum } : {}),
+    const identidade = { conclusao, sinais: v.sinais, ...(v.advogadoEmComum ? { advogadoEmComum: v.advogadoEmComum } : {}),
       // Houve declaração e este processo ficou de fora dela: pode ser omissão ou homônimo.
       ...(listaDeclarada && !v.sinais.includes('declarado_pelo_titular') ? { naoDeclarado: true } : {}) }
+    for (const numero of v.numeros) saida[numero] = identidade
   }
   return saida
 }
 
-module.exports = { sinaisNoTexto, avaliarIdentidades }
+module.exports = { sinaisNoTexto, avaliarIdentidades, ocultarCpfsDeTerceiros, soDigitos }

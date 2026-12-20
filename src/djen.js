@@ -16,7 +16,7 @@
 // responsáveis pelo projeto em 20/12/2026 (finalidade: situação de um credor,
 // com termo do titular; não é seleção de pessoal). Só entra na busca o
 // tribunal listado na configuração. Ver docs/JURIDICO.md, item 15.
-const { sinaisNoTexto } = require('./identidade')
+const { sinaisNoTexto, ocultarCpfsDeTerceiros } = require('./identidade')
 const { exigirUrlSegura, requisitar, lerJson } = require('./fornecedores/http')
 const { ErroFonte } = require('./fornecedores/contrato')
 const { chaveNome } = require('./cpf')
@@ -27,6 +27,44 @@ const texto = (v, max = 300) => (typeof v === 'string' && v.trim() ? v.trim().sl
 function exigirTribunaisPermitidos(lista) {
   for (const t of lista) if (!/^[A-Z0-9-]{2,10}$/.test(t)) throw new Error(`Tribunal inválido para o DJEN: ${t}`)
   return lista
+}
+
+// Texto de publicação -> texto puro. O conteúdo vem da rede: a limpeza é linear
+// (sem expressão que possa travar com entrada malformada), decodifica entidades
+// uma vez só, tira caracteres de controle e não deixa nada com cara de marcação.
+const ACENTOS = { acute: '\u0301', grave: '\u0300', circ: '\u0302', tilde: '\u0303', cedil: '\u0327', uml: '\u0308' }
+const ENTIDADES = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", ordm: 'º', ordf: 'ª', sect: '§', deg: '°', ndash: '–', mdash: '—', laquo: '«', raquo: '»', hellip: '…', bull: '•', middot: '·', copy: '©', reg: '®', euro: '€', frac12: '½' }
+const MAX_BRUTO = 200_000
+function semBlocos(s, tag) {
+  // Remove <script>…</script> e <style>…</style> por busca simples (linear).
+  let saida = '', pos = 0
+  const baixo = s.toLowerCase()
+  for (;;) {
+    const ini = baixo.indexOf(`<${tag}`, pos)
+    if (ini < 0) return saida + s.slice(pos)
+    const fim = baixo.indexOf(`</${tag}`, ini)
+    saida += s.slice(pos, ini) + ' '
+    if (fim < 0) return saida
+    const fecha = baixo.indexOf('>', fim)
+    pos = fecha < 0 ? s.length : fecha + 1
+  }
+}
+function limparTexto(bruto) {
+  let s = String(bruto ?? '').slice(0, MAX_BRUTO)
+  s = semBlocos(semBlocos(s, 'script'), 'style')
+  s = s.replace(/<\/?(?:br|p|div|tr|li|h[1-6])\b[^<>]*>/gi, '\n').replace(/<\/?[a-zA-Z][^<>]*>/g, ' ')
+  s = s.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z][a-z0-9]{1,10});/gi, (tudo, e) => {
+    if (e[0] === '#') {
+      const n = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1))
+      return n > 0 && n <= 0x10FFFF && !(n >= 0xD800 && n <= 0xDFFF) ? String.fromCodePoint(n) : ' '
+    }
+    const acento = e.match(/^([a-z])(acute|grave|circ|tilde|cedil|uml)$/i)
+    if (acento) return (acento[1] + ACENTOS[acento[2].toLowerCase()]).normalize('NFC')
+    return ENTIDADES[e.toLowerCase()] ?? tudo
+  })
+  // Controles, marcas de direção de texto e o que sobrar com cara de tag (vindo de entidade).
+  s = s.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069\u00a0]/g, ' ').replace(/<(?=[a-zA-Z/!?])/g, '‹')
+  return s.replace(/ +/g, ' ').replace(/ ?\n[ \n]*/g, '\n').trim()
 }
 
 function criarDjen(env = {}) {
@@ -114,27 +152,27 @@ function criarDjen(env = {}) {
         if (nome && !partes.has(chaveNome(nome) + d.polo)) partes.set(chaveNome(nome) + d.polo, { nome, polo: POLOS[d.polo] || 'Não identificado' })
       }
     }
-    const limpar = t => String(t ?? '').replace(/<(br|\/p|\/div|\/tr|\/li)\s*\/?>/gi, '\n').replace(/<[^>]*>/g, ' ')
-      .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-      .replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim()
     // Advogados intimados (o DJEN não diz de qual parte): servem para ligar processos da mesma pessoa.
     const advogados = new Map()
     for (const i of itens) {
       for (const a of Array.isArray(i.destinatarioadvogados) ? i.destinatarioadvogados : []) {
-        const oab = `${texto(a?.advogado?.uf_oab, 2) ?? ''}${String(a?.advogado?.numero_oab ?? '').replace(/\W/g, '')}`.toUpperCase()
+        // Chave: UF + número sem zeros à esquerda. Sem UF ou sem número (defensoria, cadastro incompleto) não serve para comparar.
+        const uf = String(a?.advogado?.uf_oab ?? '').toUpperCase(), numero = String(a?.advogado?.numero_oab ?? '').replace(/\D/g, '').replace(/^0+/, '')
         const nome = texto(a?.advogado?.nome, 200)
-        if (oab.length > 2 && nome && !advogados.has(oab)) advogados.set(oab, { nome, oab })
+        if (/^[A-Z]{2}$/.test(uf) && numero && nome && !advogados.has(uf + numero)) advogados.set(uf + numero, { nome, oab: uf + numero })
       }
     }
+    const textos = itens.map(i => limparTexto(i.texto)) // uma vez por publicação
     return {
       total: itens.length,
       ...(completo ? {} : { totalParcial: true }),
       // Conferência de identidade em TODAS as publicações, não só nas guardadas; do texto fica só o resultado.
-      ...(cpf ? sinaisNoTexto(itens.map(i => limpar(i.texto)), cpf, nomes) : {}),
+      ...(cpf ? sinaisNoTexto(textos, cpf, nomes) : {}),
       advogados: [...advogados.values()].slice(0, 15),
       partes: [...partes.values()].slice(0, 30),
-      publicacoes: itens.slice(0, maximo).map(i => {
-        const t = limpar(i.texto)
+      publicacoes: itens.slice(0, maximo).map((i, n) => {
+        // No texto guardado, CPF de terceiro é ocultado.
+        const t = cpf ? ocultarCpfsDeTerceiros(textos[n], cpf) : textos[n]
         return {
           data: texto(i.data_disponibilizacao, 10) ?? null,
           tipo: texto(i.tipoComunicacao, 60) ?? null,
@@ -150,4 +188,4 @@ function criarDjen(env = {}) {
   return { nome: 'djen', buscarPorNome, publicacoesDoProcesso }
 }
 
-module.exports = { criarDjen, exigirTribunaisPermitidos }
+module.exports = { criarDjen, exigirTribunaisPermitidos, limparTexto }
