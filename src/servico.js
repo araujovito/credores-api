@@ -426,27 +426,36 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   // Reavalia a identidade de cada processo (src/identidade.js) com o que há no
   // resultado e refaz resumo e alertas: um processo confirmado deixa de pedir
   // conferência; um provável homônimo ganha alerta próprio.
-  function panoramaDosProcessos(lista, enriquecidos) {
-    const porDigitos = new Map(Object.entries(enriquecidos ?? {}).map(([n, v]) => [soDigitos(n), v]))
-    const unicos = [...new Map(lista.map(p => [soDigitos(p.numeroCnj), p])).values()]
-    const p = { total: unicos.length, comoAutor: 0, comoReu: 0, emAndamento: 0, encerrados: 0, semSituacao: 0, identidadeAConferir: 0, desfechos: {}, contraOTitular: 0, aFavorDoTitular: 0 }
-    for (const proc of unicos) {
-      const v = porDigitos.get(soDigitos(proc.numeroCnj)) ?? {}
-      if (proc.polo === 'Autor') p.comoAutor++
-      if (proc.polo === 'Réu') p.comoReu++
+  // Conta processos (pelos dígitos do número). O mesmo processo em dois polos conta nos dois; identidade a
+  // conferir vem da avaliação de identidade (vale também para quem ainda não tem andamentos); o lado do
+  // desfecho só é somado em processo confirmado como do titular.
+  function panoramaDosProcessos(lista, enriquecidos, identidades) {
+    const porDigitos = objeto => new Map(Object.entries(objeto ?? {}).map(([n, v]) => [soDigitos(n), v]))
+    const dados = porDigitos(enriquecidos), ident = porDigitos(identidades)
+    const polos = new Map()
+    for (const x of lista) { const d = soDigitos(x.numeroCnj); polos.set(d, (polos.get(d) ?? new Set()).add(x.polo)) }
+    const p = { total: polos.size, comoAutor: 0, comoReu: 0, emOutraPosicao: 0, emAndamento: 0, encerrados: 0, semSituacao: 0, identidadeAConferir: 0, desfechos: {}, contraOTitular: 0, aFavorDoTitular: 0, desfechosEmNaoConfirmados: 0 }
+    for (const [d, meus] of polos) {
+      const v = dados.get(d) ?? {}
+      if (meus.has('Autor')) p.comoAutor++
+      if (meus.has('Réu')) p.comoReu++
+      if (!meus.has('Autor') && !meus.has('Réu')) p.emOutraPosicao++
       if (v.situacao === 'ativo') p.emAndamento++; else if (v.situacao === 'encerrado') p.encerrados++; else p.semSituacao++
-      if (v.identidade && v.identidade.conclusao !== 'confirmado') p.identidadeAConferir++
-      const d = v.resumo?.desfecho
-      if (d) {
-        p.desfechos[d.tipo] = (p.desfechos[d.tipo] ?? 0) + 1
-        if (d.paraOTitular === 'desfavoravel') p.contraOTitular++
-        if (d.paraOTitular === 'favoravel') p.aFavorDoTitular++
+      const confirmado = ident.get(d)?.conclusao === 'confirmado'
+      if (!confirmado) p.identidadeAConferir++
+      const des = v.resumo?.desfecho
+      if (des) {
+        p.desfechos[des.tipo] = (p.desfechos[des.tipo] ?? 0) + 1
+        if (!confirmado) p.desfechosEmNaoConfirmados++
+        else if (des.paraOTitular === 'desfavoravel') p.contraOTitular++
+        else if (des.paraOTitular === 'favoravel') p.aFavorDoTitular++
       }
     }
     const n = (q, um, varios) => `${q} ${q === 1 ? um : varios}`
-    const frases = [`${n(p.total, 'processo', 'processos')}: ${p.comoReu} como réu, ${p.comoAutor} como autor${p.total - p.comoReu - p.comoAutor ? `, ${p.total - p.comoReu - p.comoAutor} em outra posição` : ''}`,
+    const frases = [`${n(p.total, 'processo', 'processos')}: ${p.comoReu} como réu, ${p.comoAutor} como autor${p.emOutraPosicao ? `, ${p.emOutraPosicao} em outra posição` : ''}`,
       `${p.emAndamento} em andamento, ${n(p.encerrados, 'encerrado', 'encerrados')}${p.semSituacao ? `, ${p.semSituacao} sem situação estimada` : ''}`]
     if (p.contraOTitular || p.aFavorDoTitular) frases.push(`desfecho estimado contra o titular em ${p.contraOTitular} e a favor em ${p.aFavorDoTitular}`)
+    if (p.desfechosEmNaoConfirmados) frases.push(`${n(p.desfechosEmNaoConfirmados, 'desfecho', 'desfechos')} em processo ainda não confirmado como do titular (fora da conta acima)`)
     if (p.identidadeAConferir) frases.push(`${p.identidadeAConferir} com identidade ainda a conferir (podem ser de homônimo)`)
     return { ...p, texto: p.total ? frases.join('; ') + '.' : 'Nenhum processo encontrado nas buscas feitas.' }
   }
@@ -457,7 +466,12 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const identidades = avaliarIdentidades(r.fontes.judicial.dados.processos, r.andamentos?.processos, r.identidades, titular.nomes, titular.declarados)
     const porDigitos = new Map(Object.entries(identidades).map(([n, v]) => [soDigitos(n), v]))
     // Resumo em texto de cada processo, refeito a cada gravação com o que já está guardado.
-    const daLista = new Map(r.fontes.judicial.dados.processos.map(p => [soDigitos(p.numeroCnj), p]))
+    // O mesmo processo como autor e como réu: o lado do desfecho não é afirmado.
+    const daLista = new Map()
+    for (const p of r.fontes.judicial.dados.processos) {
+      const d = soDigitos(p.numeroCnj), antes = daLista.get(d)
+      daLista.set(d, antes && antes.polo !== p.polo && [antes.polo, p.polo].every(x => ['Autor', 'Réu'].includes(x)) ? { ...p, polo: 'Autor e réu' } : antes ?? p)
+    }
     const andamentos = r.andamentos && { ...r.andamentos, processos: Object.fromEntries(Object.entries(r.andamentos.processos ?? {}).map(([n, v]) => {
       const d = soDigitos(n)
       const comIdentidade = porDigitos.has(d) ? { ...v, identidade: porDigitos.get(d) } : v
@@ -465,7 +479,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     })) }
     const { resumo, alertas } = consolidar(r.fontes, titular.nome, identidades)
     // Panorama: os processos em uma frase, para quem lê só o topo do relatório.
-    if (andamentos && resumo.judicial) resumo.judicial.panorama = panoramaDosProcessos(r.fontes.judicial.dados.processos, andamentos.processos)
+    if (andamentos && resumo.judicial) resumo.judicial.panorama = panoramaDosProcessos(r.fontes.judicial.dados.processos, andamentos.processos, identidades)
     return { ...r, ...(andamentos ? { andamentos } : {}), resumo, alertas }
   }
 
@@ -862,7 +876,9 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       const tirar = x => { if (!x || typeof x !== 'object' || x.nota == null) return x; const { nota, ...resto } = x; return { ...resto, notaOmitida: true } }
       return { ...a, ...(a.revisao ? { revisao: tirar(a.revisao) } : {}), ...(a.revisaoAnterior ? { revisaoAnterior: tirar(a.revisaoAnterior) } : {}), ...(Array.isArray(a.decisoesIdentidade) ? { decisoesIdentidade: a.decisoesIdentidade.map(tirar) } : {}) }
     }
-    const semTerceiros = a => (!a.andamentos?.processos ? a : { ...(Object.values(a.andamentos.processos).some(v => v.identidade?.conclusao !== 'confirmado') ? semNotas(a) : a), andamentos: { ...a.andamentos, processos: Object.fromEntries(Object.entries(a.andamentos.processos).map(([n, v]) => {
+    // O panorama soma desfechos e posições de processos que podem ser de outra pessoa: também não vai.
+    const semPanorama = a => { if (!a.resumo?.judicial?.panorama) return a; const { panorama, ...judicial } = a.resumo.judicial; return { ...a, resumo: { ...a.resumo, judicial } } }
+    const semTerceiros = a => (!a.andamentos?.processos ? a : { ...(Object.values(a.andamentos.processos).some(v => v.identidade?.conclusao !== 'confirmado') ? semPanorama(semNotas(a)) : a), andamentos: { ...a.andamentos, processos: Object.fromEntries(Object.entries(a.andamentos.processos).map(([n, v]) => {
       if (v.identidade?.conclusao === 'confirmado') return [n, v]
       const { partes, advogados, publicacoes, resumo, desfechoLido, ...resto } = v
       const { advogadoEmComum, ...identidade } = resto.identidade ?? {}

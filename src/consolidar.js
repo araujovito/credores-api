@@ -59,7 +59,7 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
     const grupos = { autor: [], reu: [], outros: [] }
     let possiveisHomonimos = 0, homonimosProvaveis = 0, naoDeclarados = 0, soDeclarados = 0, porNome = 0
     for (const p of fontes.judicial.dados.processos) {
-      const chave = `${p.numeroCnj}|${normalizarNome(p.polo)}`
+      const chave = `${String(p.numeroCnj).replace(/\D/g, '')}|${normalizarNome(p.polo)}`
       if (vistos.has(chave)) continue
       vistos.add(chave)
       const identidade = Object.hasOwn(identidades, p.numeroCnj) ? identidades[p.numeroCnj] : undefined

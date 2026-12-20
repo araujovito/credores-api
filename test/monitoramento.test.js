@@ -784,3 +784,28 @@ test('monitoramento: pedido malformado não trava as verificações seguintes', 
   assert.equal(v.verificados, 1)
   assert.equal((await ctx.servico.verificarMonitoramento('sistema')).verificados, 0)
 })
+
+test('panorama: conta processos e não linhas; identidade a conferir vale sem andamentos; desfecho de não confirmado fica fora do lado', async () => {
+  const dj = datajudFalso()
+  const N = i => cnj(String(5005000 + i), '2025', '8', '19', '0001')
+  const lista = [
+    { numeroCnj: N(1), polo: 'Réu', situacao: 'Ativo', identificadoPor: 'cpf' }, { numeroCnj: N(1), polo: 'Autor', situacao: 'Ativo', identificadoPor: 'cpf' },
+    { numeroCnj: N(2), polo: 'Autor', situacao: 'Ativo', identificadoPor: 'cpf' }, { numeroCnj: N(2).replace(/\D/g, ''), polo: 'Autor', situacao: 'Ativo', identificadoPor: 'cpf' },
+    { numeroCnj: N(3), polo: 'Terceiro interessado', situacao: 'Ativo', identificadoPor: 'cpf' },
+    { numeroCnj: N(4), polo: 'Autor', situacao: 'Ativo', identificadoPor: 'nome' }, { numeroCnj: N(5), polo: 'Autor', situacao: 'Ativo', identificadoPor: 'nome' },
+  ]
+  const judicial = { nome: 'fixo', consultar: async () => ({ dados: { completo: true, processos: lista }, custoCentavos: 0 }) }
+  const djen = { publicacoesDoProcesso: async () => ({ total: 1, partes: [], advogados: [], cpfNoTexto: null, outroCpfJuntoAoNome: false, chaves: ['p2|1'], publicacoes: [], desfecho: { tipo: 'improcedente', data: '2026-01-10', documento: 'Sentença', trecho: 'JULGO IMPROCEDENTE o pedido.' } }) }
+  // Teto de 4: o quinto processo fica sem andamentos e ainda assim conta como identidade a conferir.
+  const ctx = montar({ datajud: dj, djen, env: { PUBLICACOES_DJEN: 'ativado', ANDAMENTOS_MAX_POR_ANALISE: '4', ANDAMENTOS_REPETICOES: '0' }, fornecedores: { judicial } })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const a = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  await ctx.servico.aguardarSegundoPlano()
+  const p = ctx.servico.obterAnalise('op1', a.id).resumo.judicial.panorama
+  assert.deepEqual([p.total, p.comoReu, p.comoAutor, p.emOutraPosicao, p.identidadeAConferir], [5, 1, 4, 1, 2])
+  // Improcedência em processo do titular como autor conta contra; no mesmo processo como autor e réu, não se afirma lado; não confirmado fica fora.
+  assert.deepEqual([p.contraOTitular, p.aFavorDoTitular], [1, 0])
+  assert.ok(p.desfechosEmNaoConfirmados >= 1)
+  // No acesso do titular, havendo processo não confirmado, o panorama não vai.
+  assert.equal(ctx.servico.dadosDoTitular('admin', { cpf: CPF }).analises[0].resumo.judicial.panorama, undefined)
+})
