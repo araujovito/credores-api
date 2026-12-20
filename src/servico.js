@@ -8,7 +8,7 @@ const { validarResposta, ErroFonte } = require('./fornecedores/contrato')
 const { consolidar } = require('./consolidar')
 const { criarDatajud, analisarNumeroCnj, resumirProcesso } = require('./datajud')
 const { criarDjen } = require('./djen')
-const { avaliarIdentidades } = require('./identidade')
+const { avaliarIdentidades, soDigitos } = require('./identidade')
 
 class ErroServico extends Error {
   constructor(status, codigo, mensagem) { super(mensagem); this.status = status; this.codigo = codigo }
@@ -242,7 +242,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       if (existente.situacao === 'concluida') return { ...obterAnalise(operador, existente.id), reaproveitada: true }
       if (existente.situacao === 'executando') throw new ErroServico(409, 'em_andamento', 'Esta operação ainda está em execução.')
       id = existente.id // interrompida: repete com a mesma chave de idempotência
-      db.prepare("update analises set situacao = 'executando' where id = ?").run(id)
+      db.prepare("update analises set situacao = 'executando', reexecutada_por = ? where id = ?").run(operador.toLowerCase() === existente.executada_por.toLowerCase() ? existente.reexecutada_por : operador, id)
     } else {
       id = novoId()
       db.prepare(`insert into analises (id, id_operacao, autorizacao_id, cpf_hmac, fontes, situacao, executada_por, criada_em, expira_em)
@@ -294,6 +294,17 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
         const { documentos, ...semConteudo } = r
         fontesGravadas[fonte] = { ...semConteudo, documentos: docs }
       }
+      // Processo já conferido e descartado como de homônimo deste titular não volta.
+      let jaDescartados = 0
+      if (fontesGravadas.judicial?.situacao === 'ok') {
+        const lembrados = new Set(db.prepare('select numero_hmac from homonimos_descartados where cpf_hmac = ?').all(hmacCpf(chaveHmac, cpf)).map(l => l.numero_hmac))
+        if (lembrados.size) {
+          const todos = fontesGravadas.judicial.dados.processos
+          const ficam = todos.filter(p => p.identificadoPor !== 'nome' || !lembrados.has(hmacNumero(soDigitos(p.numeroCnj))))
+          jaDescartados = new Set(todos.filter(p => !ficam.includes(p)).map(p => soDigitos(p.numeroCnj))).size
+          if (jaDescartados) fontesGravadas.judicial = { ...fontesGravadas.judicial, dados: { ...fontesGravadas.judicial.dados, processos: ficam } }
+        }
+      }
       // Declarados pelo titular que nenhuma busca achou entram pela declaração:
       // ganham andamentos e publicações como os demais.
       const declarados = autorizacao._dados.processosDeclarados ?? []
@@ -303,7 +314,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
         if (extras.length) fontesGravadas.judicial = { ...fontesGravadas.judicial, dados: { ...fontesGravadas.judicial.dados, processos: [...fontesGravadas.judicial.dados.processos, ...extras] } }
       }
       const { resumo, alertas } = consolidar(fontesGravadas, nome)
-      const resultado = comIdentidades(id, { fontes: fontesGravadas, resumo, alertas, demonstracao: config.modo === 'demonstracao' })
+      const resultado = comIdentidades(id, { fontes: fontesGravadas, resumo, alertas, demonstracao: config.modo === 'demonstracao', ...(jaDescartados ? { homonimosDescartados: jaDescartados } : {}) })
       db.prepare("update analises set situacao = 'concluida', concluida_em = ?, resultado = ? where id = ?")
         .run(config.agora(), cifrarJson(chaveCifra, resultado, `analise:${id}`), id)
       auditar(operador, 'analise.executada', id, {
@@ -338,7 +349,10 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       const linha = db.prepare('select resultado from analises where id = ?').get(id)
       if (!linha?.resultado) return false // análise eliminada no meio do caminho: nada a gravar
       const r = decifrarJson(chaveCifra, linha.resultado, `analise:${id}`)
-      db.prepare('update analises set resultado = ? where id = ?').run(cifrarJson(chaveCifra, comIdentidades(id, { ...r, andamentos }), `analise:${id}`), id)
+      // Um processo descartado como homônimo durante a busca não volta pelos andamentos.
+      const naAnalise = new Set((r.fontes?.judicial?.dados?.processos ?? []).map(p => soDigitos(p.numeroCnj)))
+      const processos = Object.fromEntries(Object.entries(andamentos.processos ?? {}).filter(([n]) => naAnalise.has(soDigitos(n))))
+      db.prepare('update analises set resultado = ? where id = ?').run(cifrarJson(chaveCifra, comIdentidades(id, { ...r, andamentos: { ...andamentos, processos } }), `analise:${id}`), id)
       return true
     })
   }
@@ -358,7 +372,8 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     if (r.fontes?.judicial?.situacao !== 'ok') return r
     const titular = titularDaAnalise(id, r)
     const identidades = avaliarIdentidades(r.fontes.judicial.dados.processos, r.andamentos?.processos, r.identidades, titular.nomes, titular.declarados)
-    const andamentos = r.andamentos && { ...r.andamentos, processos: Object.fromEntries(Object.entries(r.andamentos.processos ?? {}).map(([n, v]) => [n, identidades[n] ? { ...v, identidade: identidades[n] } : v])) }
+    const porDigitos = new Map(Object.entries(identidades).map(([n, v]) => [soDigitos(n), v]))
+    const andamentos = r.andamentos && { ...r.andamentos, processos: Object.fromEntries(Object.entries(r.andamentos.processos ?? {}).map(([n, v]) => [n, porDigitos.has(soDigitos(n)) ? { ...v, identidade: porDigitos.get(soDigitos(n)) } : v])) }
     const { resumo, alertas } = consolidar(r.fontes, titular.nome, identidades)
     return { ...r, ...(andamentos ? { andamentos } : {}), resumo, alertas }
   }
@@ -380,6 +395,13 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const conta = s => valores.filter(v => v.situacao === s).length
     return { ativos: conta('ativo'), encerrados: conta('encerrado'), indefinidos: conta('indefinida') + conta('nao_encontrado'), falhas: conta('falha'), naoConsultados: numeros.filter(n => !feitos[n]).length }
   }
+  // Conferência pelo DJEN ligada: processo sem as partes lidas (ou com erro) ainda tem o que buscar.
+  const usarDjen = Boolean(djen) && (config.publicacoes.ativo || config.identidadeDjen)
+  const faltaDjen = v => usarDjen && (!v || Boolean(v.erroPublicacoes) || !Array.isArray(v.partes))
+  function situacaoAndamentos(feitos, numeros) {
+    const resumo = resumoAndamentos(feitos, numeros)
+    return resumo.naoConsultados || resumo.falhas || numeros.some(n => faltaDjen(feitos[n])) ? 'parcial' : 'concluido'
+  }
 
   // Uma tarefa por análise: a trava e o "pendente" valem só para a própria análise.
   const andamentosEmCurso = new Map()
@@ -392,57 +414,59 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const processos = r?.fontes?.judicial?.situacao === 'ok' ? r.fontes.judicial.dados.processos : []
     const numeros = [...new Map(processos.map(p => analisarNumeroCnj(p.numeroCnj)).filter(c => !c.erro).map(c => [c.digitos, c])).values()]
     if (!numeros.length) return null
-    // Numa repetição, o que já foi obtido fica; consulta-se primeiro o que falta
-    // ou falhou, até o máximo por rodada.
-    const jaFeitos = Object.fromEntries(Object.entries(r.andamentos?.processos ?? {}).filter(([, v]) => v.situacao !== 'falha'))
-    const alvo = numeros.filter(c => !jaFeitos[c.formatado]).slice(0, config.andamentosMaxPorAnalise)
+    // Numa repetição, o que já foi obtido fica; busca-se só o que falta ou falhou,
+    // em cada fonte separadamente (DataJud: andamentos; DJEN: partes, publicações
+    // e conferência de identidade), até o máximo por rodada.
+    const anteriores = r.andamentos?.processos ?? {}
+    const faltaDatajud = c => !anteriores[c.formatado] || anteriores[c.formatado].situacao === 'falha'
+    const alvo = numeros.filter(c => faltaDatajud(c) || faltaDjen(anteriores[c.formatado])).slice(0, config.andamentosMaxPorAnalise)
     if (!alvo.length) return null
-    const fechar = (feitos, situacao) => {
-      const resumo = resumoAndamentos(feitos, numeros.map(c => c.formatado))
-      return {
-        situacao: situacao ?? (resumo.naoConsultados || resumo.falhas ? 'parcial' : 'concluido'),
-        iniciadoEm: new Date(config.agora()).toISOString(), total: numeros.length,
-        ...(situacao === 'pendente' ? {} : { concluidoEm: new Date(config.agora()).toISOString() }),
-        resumo,
-        processos: feitos,
-      }
-    }
-    gravarAndamentos(id, fechar(jaFeitos, 'pendente'))
-    const feitos = { ...jaFeitos }
-    const publicacoes = {}
-    const usarDjen = Boolean(djen) && (config.publicacoes.ativo || config.identidadeDjen)
+    const formatados = numeros.map(c => c.formatado)
+    const fechar = (feitos, situacao) => ({
+      situacao: situacao ?? situacaoAndamentos(feitos, formatados),
+      iniciadoEm: new Date(config.agora()).toISOString(), total: numeros.length,
+      ...(situacao === 'pendente' ? {} : { concluidoEm: new Date(config.agora()).toISOString() }),
+      resumo: resumoAndamentos(feitos, formatados),
+      processos: feitos,
+    })
+    const feitos = { ...anteriores }
+    gravarAndamentos(id, fechar(feitos, 'pendente'))
     const titular = usarDjen ? titularDaAnalise(id, r) : null
+    const existe = () => Boolean(db.prepare('select 1 from analises where id = ?').get(id))
     const tarefa = emSegundoPlano(async () => {
       // Partes e texto das últimas intimações (DJEN, pelo número): rápido, vem antes do DataJud.
-      // Falha aqui não impede os andamentos; o limite do DJEN (429) encerra só esta parte.
-      if (usarDjen) {
-        for (const cnj of alvo) {
+      // Falha aqui não impede os andamentos; o limite do DJEN (429) encerra só esta parte,
+      // e o que faltar é buscado na próxima repetição.
+      for (const cnj of usarDjen ? alvo.filter(c => faltaDjen(anteriores[c.formatado])) : []) {
+        if (!existe()) return
+        if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) break
+        const inicio = Date.now()
+        const { erroPublicacoes: _antes, ...base } = feitos[cnj.formatado] ?? { situacao: 'falha', erro: 'nao_consultado' }
+        let erro = null
+        try {
+          const p = await djen.publicacoesDoProcesso(cnj.digitos, { signal: AbortSignal.timeout(30000), maximo: config.publicacoes.maxPorProcesso, maxCaracteres: config.publicacoes.maxCaracteres, cpf: titular.cpf, nomes: titular.nomes })
           if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) break
-          const inicio = Date.now()
-          let erro = null
-          try {
-            const p = await djen.publicacoesDoProcesso(cnj.digitos, { signal: AbortSignal.timeout(30000), maximo: config.publicacoes.maxPorProcesso, maxCaracteres: config.publicacoes.maxCaracteres, cpf: titular.cpf, nomes: titular.nomes })
-            // Para a conferência de identidade bastam partes, advogados e o resultado da leitura do texto;
-            // o texto em si só fica com PUBLICACOES_DJEN ligado.
-            publicacoes[cnj.formatado] = { partes: p.partes, advogados: p.advogados ?? [], cpfNoTexto: p.cpfNoTexto ?? null, outroCpfJuntoAoNome: Boolean(p.outroCpfJuntoAoNome), totalPublicacoes: p.total, ...(p.totalParcial ? { publicacoesParciais: true } : {}),
-              ...(config.publicacoes.ativo ? { publicacoes: p.publicacoes } : {}) }
-          } catch (e) {
-            erro = e instanceof ErroFonte ? e.codigo : 'erro_fornecedor'
-            publicacoes[cnj.formatado] = { erroPublicacoes: erro }
-          }
-          db.prepare('insert into chamadas_fornecedor (em, fonte, fornecedor, situacao, codigo_erro, duracao_ms, custo_centavos) values (?, ?, ?, ?, ?, ?, ?)')
-            .run(config.agora(), 'publicacoes', 'djen', erro ? 'falha' : 'ok', erro, Date.now() - inicio, 0)
-          if (erro === 'limite_fornecedor') break
+          // Para a conferência de identidade bastam partes, advogados e o resultado da leitura do texto;
+          // o texto em si só fica com PUBLICACOES_DJEN ligado.
+          feitos[cnj.formatado] = { ...base, partes: p.partes ?? [], advogados: p.advogados ?? [], cpfNoTexto: p.cpfNoTexto ?? null, outroCpfJuntoAoNome: Boolean(p.outroCpfJuntoAoNome), totalPublicacoes: p.total,
+            ...(p.totalParcial ? { publicacoesParciais: true } : {}), ...(config.publicacoes.ativo ? { publicacoes: p.publicacoes } : {}) }
+        } catch (e) {
+          erro = e instanceof ErroFonte ? e.codigo : 'erro_fornecedor'
+          feitos[cnj.formatado] = { ...base, erroPublicacoes: erro }
         }
+        db.prepare('insert into chamadas_fornecedor (em, fonte, fornecedor, situacao, codigo_erro, duracao_ms, custo_centavos) values (?, ?, ?, ?, ?, ?, ?)')
+          .run(config.agora(), 'publicacoes', 'djen', erro ? 'falha' : 'ok', erro, Date.now() - inicio, 0)
+        if (erro === 'limite_fornecedor') break
       }
-      for (const cnj of alvo) {
+      for (const cnj of alvo.filter(faltaDatajud)) {
         // Eliminada ou autorização revogada/vencida no meio do caminho: parar de consultar.
-        if (!db.prepare('select 1 from analises where id = ?').get(id)) return
+        if (!existe()) return
         if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) break
         const { resultado, erro } = await chamarDatajud(cnj, 'andamentos')
         // A consulta leva até minutos: se a autorização caiu nesse intervalo, o resultado é descartado.
         if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) break
-        feitos[cnj.formatado] = { ...(erro ? { situacao: 'falha', erro } : resumirProcesso(resultado)), ...(publicacoes[cnj.formatado] ?? {}) }
+        const { situacao: _s, erro: _e, ...doDjen } = feitos[cnj.formatado] ?? {}
+        feitos[cnj.formatado] = { ...doDjen, ...(erro ? { situacao: 'falha', erro } : resumirProcesso(resultado)) }
         if (erro === 'limite_fornecedor') break
       }
       gravarAndamentos(id, fechar(feitos))
@@ -533,12 +557,15 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     return { tipo: linha.tipo, nome: linha.nome, sha256: linha.sha256, conteudo: decifrar(chaveCifra, linha.conteudo, `documento:${linha.id}`) }
   }
 
+  // Executou ou repetiu a execução: não revisa nem decide identidade.
+  const ehExecutor = (linha, operador) => [linha.executada_por, linha.reexecutada_por].some(e => e && e.toLowerCase() === operador.toLowerCase())
+
   function revisarAnalise(operador, id, { decisao, nota } = {}) {
     if (!['conferida', 'contestada'].includes(decisao)) throw invalido('decisao deve ser conferida ou contestada.')
     const textoNota = textoObrigatorio(nota, 'nota', 4000)
     const linha = buscarLinhaAnalise(id)
     if (linha.situacao !== 'concluida') throw new ErroServico(409, 'nao_concluida', 'A análise ainda não foi concluída.')
-    if (linha.executada_por.toLowerCase() === operador.toLowerCase()) throw new ErroServico(403, 'revisor_igual_executor', 'Quem executou a análise não pode revisá-la.')
+    if (ehExecutor(linha, operador)) throw new ErroServico(403, 'revisor_igual_executor', 'Quem executou a análise não pode revisá-la.')
     transacao(db, () => {
       db.prepare('update analises set revisao = ?, revisada_por = ?, revisada_em = ?, revisao_nota = ? where id = ?')
         .run(decisao, operador, config.agora(), cifrarJson(chaveCifra, textoNota, `revisao:${linha.id}`), linha.id)
@@ -547,62 +574,120 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     return obterAnalise(operador, linha.id, { auditarLeitura: false })
   }
 
-  // Decisão de identidade por processo, de quem revisa: "titular" confirma (o
-  // processo deixa de pedir conferência e pode ser monitorado); "homonimo"
-  // APAGA o processo da análise na hora, porque é dado de outra pessoa. Como
-  // tirar um processo muda o resultado, vale a mesma regra da revisão: não pode
-  // ser quem executou a análise. Fica na auditoria só o HMAC do número.
-  function decidirIdentidade(operador, id, { decisoes } = {}) {
+  // Tira um processo (pelos dígitos) de um resultado de análise. null se não está
+  // ali ou se, ali, não foi achado só pelo nome.
+  function semProcesso(r, digitos) {
+    const processos = r.fontes?.judicial?.situacao === 'ok' ? r.fontes.judicial.dados.processos : []
+    const doProcesso = processos.filter(p => soDigitos(p.numeroCnj) === digitos)
+    if (!doProcesso.length || doProcesso.some(p => p.identificadoPor !== 'nome')) return null
+    const restantes = processos.filter(p => soDigitos(p.numeroCnj) !== digitos)
+    const semChave = o => Object.fromEntries(Object.entries(o ?? {}).filter(([n]) => soDigitos(n) !== digitos))
+    const enriquecidos = semChave(r.andamentos?.processos)
+    const numeros = [...new Set(restantes.map(p => analisarNumeroCnj(p.numeroCnj)).filter(c => !c.erro).map(c => c.formatado))]
+    return {
+      ...r,
+      fontes: { ...r.fontes, judicial: { ...r.fontes.judicial, dados: { ...r.fontes.judicial.dados, processos: restantes } } },
+      identidades: semChave(r.identidades),
+      // O histórico de decisões anteriores sobre este processo perde o número.
+      ...(r.decisoesIdentidade ? { decisoesIdentidade: r.decisoesIdentidade.map(d => ({ ...d, itens: d.itens.map(i => { if (soDigitos(i.numero) !== digitos) return i; const { numero, ...resto } = i; return resto }) })) } : {}),
+      homonimosDescartados: (r.homonimosDescartados ?? 0) + 1,
+      ...(r.andamentos ? { andamentos: { ...r.andamentos, total: numeros.length, resumo: resumoAndamentos(enriquecidos, numeros), processos: enriquecidos,
+        situacao: ['concluido', 'parcial'].includes(r.andamentos.situacao) ? situacaoAndamentos(enriquecidos, numeros) : r.andamentos.situacao } } : {}),
+    }
+  }
+
+  // Decisão de identidade por processo, de quem revisa, sempre com nota:
+  //   titular   confirma: deixa de pedir conferência e pode ser monitorado;
+  //   pendente  desfaz uma confirmação (ou um descarte lembrado);
+  //   homonimo  APAGA o processo na hora, porque é dado de outra pessoa: desta
+  //             análise, das outras análises e do monitoramento do mesmo titular.
+  //             Fica só o HMAC do número, para a próxima análise não trazê-lo de volta.
+  // Só se descarta o que não tem confirmação (CPF na origem ou no texto,
+  // declaração do titular, conferência anterior). Como muda o resultado, não
+  // pode ser quem executou a análise, e uma análise já revisada volta a pendente.
+  function decidirIdentidade(operador, id, { decisoes, nota } = {}) {
     if (!Array.isArray(decisoes) || !decisoes.length || decisoes.length > 100) throw invalido('decisoes deve ser uma lista de 1 a 100 itens { numero, decisao }.')
+    const textoNota = textoObrigatorio(nota, 'nota', 2000)
     const linha = buscarLinhaAnalise(id)
     if (linha.situacao !== 'concluida' || !linha.resultado) throw new ErroServico(409, 'nao_concluida', 'A análise ainda não foi concluída.')
-    if (linha.executada_por.toLowerCase() === operador.toLowerCase()) throw new ErroServico(403, 'revisor_igual_executor', 'Quem executou a análise não pode decidir a identidade dos processos.')
+    if (ehExecutor(linha, operador)) throw new ErroServico(403, 'revisor_igual_executor', 'Quem executou a análise não pode decidir a identidade dos processos.')
     if (andamentosEmCurso.has(linha.id)) throw new ErroServico(409, 'em_andamento', 'A busca de andamentos desta análise ainda está em execução: aguarde para decidir.')
     const pedidos = new Map()
     for (const d of decisoes) {
-      const cnj = analisarNumeroCnj(d?.numero)
-      if (cnj.erro) throw invalido(`Número de processo inválido: ${cnj.erro}`, 'numero_invalido')
-      if (!['titular', 'homonimo'].includes(d.decisao)) throw invalido('decisao deve ser titular ou homonimo.')
-      pedidos.set(cnj.formatado, { cnj, decisao: d.decisao })
+      const digitos = soDigitos(d?.numero)
+      if (typeof d?.numero !== 'string' || digitos.length < 15 || digitos.length > 25) throw invalido('numero deve ser o número do processo como aparece na análise.', 'numero_invalido')
+      if (!['titular', 'homonimo', 'pendente'].includes(d.decisao)) throw invalido('decisao deve ser titular, homonimo ou pendente.')
+      if (pedidos.has(digitos)) throw invalido('O mesmo processo aparece mais de uma vez no pedido.', 'numero_repetido')
+      pedidos.set(digitos, d.decisao)
     }
+    let descartes = 0
     transacao(db, () => {
-      const atual = decifrarJson(chaveCifra, db.prepare('select resultado from analises where id = ?').get(linha.id).resultado, `analise:${linha.id}`)
+      let atual = decifrarJson(chaveCifra, db.prepare('select resultado from analises where id = ?').get(linha.id).resultado, `analise:${linha.id}`)
       if (atual.fontes?.judicial?.situacao !== 'ok') throw new ErroServico(409, 'sem_processos', 'A análise não tem processos.')
-      let processos = atual.fontes.judicial.dados.processos
-      const identidades = { ...(atual.identidades ?? {}) }
-      const enriquecidos = { ...(atual.andamentos?.processos ?? {}) }
-      let descartados = 0
-      const declaradosDoTitular = new Set(titularDaAnalise(linha.id, atual).declarados ?? [])
-      for (const [numero, { cnj, decisao }] of pedidos) {
-        const doProcesso = processos.filter(p => p.numeroCnj === numero)
-        if (!doProcesso.length) throw invalido(`O processo ${numero} não está nesta análise.`, 'processo_nao_encontrado')
-        if (decisao === 'titular') identidades[numero] = { decisao: 'titular', por: operador, em: new Date(config.agora()).toISOString() }
-        else {
-          if (doProcesso.some(p => (p.identificadoPor ?? 'cpf') === 'cpf')) throw new ErroServico(409, 'identificado_por_cpf', `O processo ${numero} foi identificado pelo CPF do titular: não pode ser descartado como homônimo.`)
-          if (declaradosDoTitular.has(numero)) throw new ErroServico(409, 'declarado_pelo_titular', `O processo ${numero} foi declarado pelo próprio titular: não pode ser descartado como homônimo.`)
-          processos = processos.filter(p => p.numeroCnj !== numero)
-          delete identidades[numero]
-          delete enriquecidos[numero]
-          descartados++
-          // Se já estava em monitoramento, sai junto, com as novidades guardadas.
-          const mon = db.prepare('select id from monitorados where autorizacao_id = ? and numero_hmac = ?').get(linha.autorizacao_id, hmacNumero(cnj.digitos))
-          if (mon) {
+      const titular = titularDaAnalise(linha.id, atual)
+      const antes = avaliarIdentidades(atual.fontes.judicial.dados.processos, atual.andamentos?.processos, atual.identidades, titular.nomes, titular.declarados)
+      const em = new Date(config.agora()).toISOString()
+      const itens = []
+      for (const [digitos, decisao] of pedidos) {
+        const nh = hmacNumero(digitos)
+        const doProcesso = atual.fontes.judicial.dados.processos.filter(p => soDigitos(p.numeroCnj) === digitos)
+        if (!doProcesso.length) {
+          // Desfazer um descarte: o processo já não está na análise; some só a lembrança, e a próxima análise o traz de volta.
+          if (decisao === 'pendente' && db.prepare('delete from homonimos_descartados where cpf_hmac = ? and numero_hmac = ?').run(linha.cpf_hmac, nh).changes) {
+            auditar(operador, 'analise.identidade_decidida', linha.id, { decisao: 'descarte_desfeito', processo: nh })
+            itens.push({ decisao: 'descarte_desfeito' })
+            continue
+          }
+          throw invalido('Um dos processos informados não está nesta análise.', 'processo_nao_encontrado')
+        }
+        const numero = doProcesso[0].numeroCnj
+        const ident = antes[numero]
+        const semDecisao = Object.fromEntries(Object.entries(atual.identidades ?? {}).filter(([n]) => soDigitos(n) !== digitos))
+        let outrasAnalises = 0
+        if (decisao === 'titular') atual = { ...atual, identidades: { ...semDecisao, [numero]: { decisao: 'titular', por: operador, em } } }
+        else if (decisao === 'pendente') {
+          if (!ident.sinais.includes('conferido_na_revisao')) throw new ErroServico(409, 'sem_decisao', `O processo ${numero} não tem confirmação manual a desfazer.`)
+          atual = { ...atual, identidades: semDecisao }
+        } else {
+          if (ident.sinais.includes('identificado_por_cpf')) throw new ErroServico(409, 'identificado_por_cpf', `O processo ${numero} foi identificado pelo CPF do titular: não pode ser descartado como homônimo.`)
+          if (ident.sinais.includes('declarado_pelo_titular')) throw new ErroServico(409, 'declarado_pelo_titular', `O processo ${numero} foi declarado pelo próprio titular: não pode ser descartado como homônimo.`)
+          if (ident.conclusao === 'confirmado') {
+            throw new ErroServico(409, 'identidade_confirmada', ident.sinais.includes('cpf_no_texto')
+              ? `O CPF do titular aparece no texto do processo ${numero}: não pode ser descartado como homônimo.`
+              : `O processo ${numero} foi confirmado na revisão: desfaça a confirmação (decisao "pendente") antes de descartar.`)
+          }
+          atual = semProcesso(atual, digitos)
+          descartes++
+          db.prepare('insert or replace into homonimos_descartados (cpf_hmac, numero_hmac, em, por) values (?, ?, ?, ?)').run(linha.cpf_hmac, nh, config.agora(), operador)
+          // O processo é de outra pessoa em qualquer análise deste titular, não só nesta.
+          for (const o of db.prepare("select id, resultado from analises where cpf_hmac = ? and id <> ? and situacao = 'concluida' and resultado is not null").all(linha.cpf_hmac, linha.id)) {
+            const sem = semProcesso(decifrarJson(chaveCifra, o.resultado, `analise:${o.id}`), digitos)
+            if (!sem) continue
+            db.prepare('update analises set resultado = ? where id = ?').run(cifrarJson(chaveCifra, comIdentidades(o.id, sem), `analise:${o.id}`), o.id)
+            outrasAnalises++
+          }
+          // E sai do monitoramento, com as novidades guardadas, em qualquer autorização do titular.
+          for (const mon of db.prepare('select id from monitorados where cpf_hmac = ? and numero_hmac = ?').all(linha.cpf_hmac, nh)) {
             db.prepare('delete from monitoramento_eventos where monitorado_id = ?').run(mon.id)
             db.prepare('delete from monitorados where id = ?').run(mon.id)
+            auditar(operador, 'monitoramento.encerrado', mon.id, { motivo: 'homonimo' })
           }
         }
-        auditar(operador, 'analise.identidade_decidida', linha.id, { decisao, processo: hmacNumero(cnj.digitos) })
+        auditar(operador, 'analise.identidade_decidida', linha.id, { decisao, processo: nh, conclusaoAnterior: ident.conclusao, sinais: ident.sinais, ...(outrasAnalises ? { outrasAnalises } : {}) })
+        // Do homônimo não fica o número; das demais decisões, sim.
+        itens.push({ decisao, conclusaoAnterior: ident.conclusao, ...(decisao === 'homonimo' ? {} : { numero }) })
       }
-      const restantes = [...new Set(processos.map(p => p.numeroCnj))]
-      const novo = {
-        ...atual,
-        fontes: { ...atual.fontes, judicial: { ...atual.fontes.judicial, dados: { ...atual.fontes.judicial.dados, processos } } },
-        identidades,
-        ...(descartados ? { homonimosDescartados: (atual.homonimosDescartados ?? 0) + descartados } : {}),
-        ...(atual.andamentos ? { andamentos: { ...atual.andamentos, total: restantes.length, resumo: resumoAndamentos(enriquecidos, restantes), processos: enriquecidos } } : {}),
+      atual = { ...atual, decisoesIdentidade: [...(atual.decisoesIdentidade ?? []), { em, por: operador, nota: textoNota, itens }].slice(-50) }
+      // O que foi conferido mudou: a revisão volta a pendente, guardando a anterior.
+      if (linha.revisao !== 'pendente') {
+        atual = { ...atual, revisaoAnterior: { situacao: linha.revisao, por: linha.revisada_por, em: new Date(linha.revisada_em).toISOString(), nota: linha.revisao_nota ? decifrarJson(chaveCifra, linha.revisao_nota, `revisao:${linha.id}`) : null } }
+        db.prepare("update analises set revisao = 'pendente', revisada_por = null, revisada_em = null, revisao_nota = null where id = ?").run(linha.id)
+        auditar(operador, 'analise.revisao_reaberta', linha.id, { anterior: linha.revisao, motivo: 'identidade_decidida' })
       }
-      db.prepare('update analises set resultado = ? where id = ?').run(cifrarJson(chaveCifra, comIdentidades(linha.id, novo), `analise:${linha.id}`), linha.id)
+      db.prepare('update analises set resultado = ? where id = ?').run(cifrarJson(chaveCifra, comIdentidades(linha.id, atual), `analise:${linha.id}`), linha.id)
     })
+    // Como na eliminação: a versão anterior (com o processo do homônimo) não fica no arquivo de log do banco.
+    if (descartes) db.exec('pragma wal_checkpoint(truncate)')
     return obterAnalise(operador, linha.id, { auditarLeitura: false })
   }
 
@@ -618,7 +703,14 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   function dadosDoTitular(operador, entrada) {
     const cpfHmac = cpfObrigatorio(entrada)
     const autorizacoes = db.prepare('select * from autorizacoes where cpf_hmac = ? order by registrada_em').all(cpfHmac).map(l => publica(lerAutorizacao(l)))
-    const analises = db.prepare('select * from analises where cpf_hmac = ? order by criada_em').all(cpfHmac).map(l => montarAnalise(l, true))
+    // Processo ainda não confirmado pode ser de um homônimo: na resposta ao titular
+    // não vão as partes, os advogados nem o texto das decisões desses processos.
+    const semTerceiros = a => (!a.andamentos?.processos ? a : { ...a, andamentos: { ...a.andamentos, processos: Object.fromEntries(Object.entries(a.andamentos.processos).map(([n, v]) => {
+      if (v.identidade?.conclusao === 'confirmado') return [n, v]
+      const { partes, advogados, publicacoes, ...resto } = v
+      return [n, { ...resto, terceirosOmitidos: true }]
+    })) } })
+    const analises = db.prepare('select * from analises where cpf_hmac = ? order by criada_em').all(cpfHmac).map(l => semTerceiros(montarAnalise(l, true)))
     const monitorados = db.prepare('select * from monitorados where cpf_hmac = ? order by criado_em').all(cpfHmac).map(l => montarMonitorado(l, { comEstado: true }))
     auditar(operador, 'titular.acesso', cpfHmac, { autorizacoes: autorizacoes.length, analises: analises.length, monitorados: monitorados.length })
     return { autorizacoes, analises, monitorados }
@@ -630,6 +722,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       const analises = Number(db.prepare('delete from analises where cpf_hmac = ?').run(cpfHmac).changes)
       const monitorados = Number(db.prepare('delete from monitorados where cpf_hmac = ?').run(cpfHmac).changes)
       const autorizacoes = Number(db.prepare('delete from autorizacoes where cpf_hmac = ?').run(cpfHmac).changes)
+      db.prepare('delete from homonimos_descartados where cpf_hmac = ?').run(cpfHmac)
       auditar(operador, 'titular.eliminado', cpfHmac, { autorizacoes, analises, monitorados })
       return { autorizacoes, analises, monitorados }
     })
@@ -655,6 +748,8 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       const novidades = Number(db.prepare('delete from monitoramento_eventos where em < ?').run(limiteAnalise).changes)
       const autorizacoes = Number(db.prepare('delete from autorizacoes where valida_ate < ? or (revogada_em is not null and revogada_em < ?)')
         .run(limiteAutorizacao, agora - config.retencaoAutorizacaoDias * DIA).changes)
+      // A lembrança dos descartes só serve enquanto há autorização do titular.
+      db.prepare('delete from homonimos_descartados where cpf_hmac not in (select cpf_hmac from autorizacoes)').run()
       const corte = agora - config.retencaoAuditoriaDias * DIA
       const auditoria = Number(db.prepare('delete from auditoria where em < ?').run(corte).changes)
       db.prepare('delete from chamadas_fornecedor where em < ?').run(corte)

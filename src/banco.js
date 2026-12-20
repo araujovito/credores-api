@@ -97,6 +97,16 @@ create table if not exists monitoramento_eventos (
 );
 create index if not exists monitoramento_eventos_mon on monitoramento_eventos(monitorado_id);
 
+-- Processo que uma pessoa conferiu e descartou como de homônimo: só os HMACs,
+-- para que uma análise nova do mesmo titular não o traga de volta.
+create table if not exists homonimos_descartados (
+  cpf_hmac text not null,
+  numero_hmac text not null,
+  em integer not null,
+  por text not null,
+  primary key (cpf_hmac, numero_hmac)
+);
+
 -- Sem dado pessoal: serve para medir custo, falhas e tempo por fornecedor.
 create table if not exists chamadas_fornecedor (
   id integer primary key,
@@ -127,6 +137,8 @@ function abrirBanco(arquivo) {
   db.exec(ESQUEMA)
   const colunas = db.prepare('pragma table_info(chamadas_fornecedor)').all().map(c => c.name)
   if (!colunas.includes('custo_centavos')) db.exec('alter table chamadas_fornecedor add column custo_centavos integer')
+  // Quem repetiu uma análise interrompida também é executor (não pode revisá-la).
+  if (!db.prepare('pragma table_info(analises)').all().some(c => c.name === 'reexecutada_por')) db.exec('alter table analises add column reexecutada_por text')
   // Colunas que versões anteriores gravavam em claro: o dado agora fica só no estado cifrado.
   db.exec('update monitorados set total_movimentos = null, ultimo_movimento_em = null where total_movimentos is not null or ultimo_movimento_em is not null')
   if (arquivo !== ':memory:') fs.chmodSync(arquivo, 0o600)

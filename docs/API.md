@@ -171,10 +171,12 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 |---|---|---|
 | `confirmado` | `identificado_por_cpf` (na origem), `declarado_pelo_titular` (número listado em `processosDeclarados` do termo), `cpf_no_texto` (CPF completo do titular numa publicação do processo) ou `conferido_na_revisao` | deixa de pedir conferência (`revisarIdentidade: false`); entra sozinho no monitoramento |
 | `provavel` | `cpf_parcial_no_texto` (CPF mascarado compatível, `***.456.789-**`) ou `advogado_em_comum` com um processo confirmado | continua pedindo conferência; é apoio para quem decide |
-| `homonimo_provavel` | `outro_cpf_junto_ao_nome`: logo depois do nome do titular vem o CPF de outra pessoa | alerta `homonimo_provavel`; nada é apagado sozinho |
+| `homonimo_provavel` | `outro_cpf_junto_ao_nome`: logo depois do nome do titular, só com palavras de ligação no meio ("inscrito no CPF sob o nº"), vem o CPF de outra pessoa | alerta `homonimo_provavel`; é indício para ler a publicação, nada é apagado sozinho |
 | `sem_sinal` | nada a favor nem contra | decide quem revisa |
 
-- O CPF é procurado em **todas** as publicações do processo, não só nas guardadas. CPFs de terceiros lidos no texto não são guardados, só o resultado.
+- O CPF é procurado em todas as publicações lidas do processo (até `DJEN_MAX_PAGINAS` × 100; `publicacoesParciais: true` quando havia mais), não só nas guardadas. CPF de terceiro não é guardado: no texto das publicações ele sai como `[CPF omitido]`.
+- A conferência roda junto com a busca de andamentos: exige `DATAJUD=ativado`, cobre até `ANDAMENTOS_MAX_POR_ANALISE` processos por rodada e, se o DJEN falhar ou estiver no limite, o bloco fica `parcial` e `POST …/andamentos` refaz só o que faltou.
+- `texto` das publicações é conteúdo de terceiros: vem sem marcação e sem caracteres de controle, mas quem exibir deve tratá-lo como texto puro.
 - `advogado_em_comum` não conta quando os dois processos têm a mesma parte contrária (o advogado pode ser dela: o DJEN não diz de qual parte é cada advogado).
 - Nenhum sinal além de `confirmado` é prova. Muitas decisões não trazem CPF.
 - **Processos declarados pelo titular.** No registro da autorização, o campo opcional `processosDeclarados` (até 50 números CNJ) guarda o que o próprio titular declarou no termo. Na análise: o declarado que as buscas acharem fica `confirmado`; o declarado que nenhuma busca achar **entra assim mesmo** (`identificadoPor: "declaracao"`, alerta `declarado_nao_encontrado`) e ganha andamentos e publicações; o que for achado fora da lista sai com `naoDeclarado: true` e alerta `processo_nao_declarado` (omissão ou homônimo). Processo declarado não pode ser descartado como homônimo (409 `declarado_pelo_titular`).
@@ -187,14 +189,19 @@ Devolve a mesma análise como uma página HTML (sem script e sem recurso externo
 **Decisão por processo** — `POST /v1/analises/{id}/identidade`
 
 ```json
-{ "decisoes": [ { "numero": "0000000-00.2024.8.19.0001", "decisao": "titular" },
+{ "nota": "Titular confirmou o primeiro; o segundo é de pessoa de outro estado",
+  "decisoes": [ { "numero": "0000000-00.2024.8.19.0001", "decisao": "titular" },
                 { "numero": "0000001-00.2024.8.19.0001", "decisao": "homonimo" } ] }
 ```
 
+- `nota` é obrigatória e fica cifrada no histórico `decisoesIdentidade` da análise.
 - `titular`: o processo passa a `confirmado`.
-- `homonimo`: o processo é **apagado da análise na hora** (lista, andamentos, publicações e monitoramento), porque é dado de outra pessoa. Fica só a contagem em `homonimosDescartados` e, na auditoria, o HMAC do número. Não há como desfazer; refazer a análise traz o processo de volta para nova conferência.
-- Mesma regra da revisão: 403 `revisor_igual_executor` para quem executou a análise.
-- 409 `identificado_por_cpf` (processo achado pelo CPF não pode ser descartado), 409 `em_andamento` (busca de andamentos rodando), 400 `processo_nao_encontrado` / `numero_invalido`. Tudo ou nada: um item recusado não aplica os outros.
+- `pendente`: desfaz uma confirmação manual; aplicado a um número já descartado, desfaz o descarte (a próxima análise traz o processo de volta).
+- `homonimo`: o processo é **apagado na hora**, porque é dado de outra pessoa: desta análise, das **outras análises e do monitoramento do mesmo titular**. Fica a contagem em `homonimosDescartados`, o HMAC do número (para a próxima análise não trazê-lo de volta) e, na auditoria, a decisão com a conclusão e os sinais que o processo tinha. As cópias de segurança anteriores ainda o contêm até expirarem (`BACKUP_MANTER_DIAS`).
+- Só se descarta o que **não está confirmado**: 409 `identificado_por_cpf`, 409 `declarado_pelo_titular`, 409 `identidade_confirmada` (CPF do titular no texto, ou confirmado na revisão: neste caso, desfazer com `pendente` antes).
+- Mesma regra da revisão: 403 `revisor_igual_executor` para quem executou ou repetiu a execução da análise. Se a análise já estava revisada, a revisão **volta a `pendente`** e a anterior fica em `revisaoAnterior`.
+- 409 `em_andamento` (busca de andamentos rodando), 409 `sem_decisao`, 400 `processo_nao_encontrado` / `numero_invalido` / `numero_repetido`. Tudo ou nada: um item recusado não aplica os outros.
+- No pedido de acesso do titular (`POST /v1/titulares/acesso`), processo ainda não confirmado vai sem partes, advogados e texto das decisões (`terceirosOmitidos: true`): pode ser de um homônimo.
 - Resposta: a análise atualizada, com resumo e alertas refeitos.
 
 - `situacao` do bloco: `pendente`, `concluido` ou `parcial` (falha, limite do DataJud ou processos além do máximo).

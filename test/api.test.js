@@ -92,6 +92,12 @@ test('API: autenticação, operador, fluxo completo pela rede e download de docu
     const rev2 = await chamar('POST', `/v1/analises/${analise.id}/revisao`, { decisao: 'conferida', nota: 'Conferido com a certidão' }, { 'x-operador': 'bruno@sistema' })
     assert.equal((await rev2.json()).revisao.situacao, 'conferida')
 
+    // Decisão de identidade pela rota: validação e regra de quem pode decidir.
+    assert.equal((await chamar('POST', `/v1/analises/${analise.id}/identidade`, { decisoes: [] }, { 'x-operador': 'bruno@sistema' })).status, 400)
+    const ident = await chamar('POST', `/v1/analises/${analise.id}/identidade`, { nota: 'x', decisoes: [{ numero: '0001234-38.2025.8.19.0001', decisao: 'titular' }] })
+    assert.equal(ident.status, 403)
+    assert.equal((await ident.json()).erro.codigo, 'revisor_igual_executor')
+
     const rel = await chamar('GET', `/v1/analises/${analise.id}/relatorio`)
     assert.equal(rel.status, 200)
     assert.match(rel.headers.get('content-type'), /text\/html/)

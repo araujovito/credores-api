@@ -33,6 +33,7 @@ function iniciar(env = process.env) {
 
   // Monitoramento automático: a cada hora verifica um lote dos processos que
   // passaram do intervalo (MONITORAMENTO_INTERVALO_HORAS). Exige DATAJUD=ativado.
+  if ((config.publicacoes.ativo || config.identidadeDjen) && env.DATAJUD !== 'ativado') throw new ErroConfig('PUBLICACOES_DJEN e IDENTIDADE_DJEN exigem DATAJUD=ativado (rodam junto com a busca de andamentos)')
   let monitoramentoHorario = null
   if (config.monitoramento.automatico) {
     if (env.DATAJUD !== 'ativado') throw new ErroConfig('MONITORAMENTO=ativado exige DATAJUD=ativado')

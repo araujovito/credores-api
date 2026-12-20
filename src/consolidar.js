@@ -64,7 +64,8 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
       vistos.add(chave)
       const identidade = identidades[p.numeroCnj]
       // CPF do titular no texto do processo, ou conferência de uma pessoa, encerram a dúvida.
-      const resolvida = identidade?.sinais.some(s => ['cpf_no_texto', 'conferido_na_revisao', 'declarado_pelo_titular'].includes(s))
+      const resolvida = identidade?.sinais.some(s => ['cpf_no_texto', 'conferido_na_revisao', 'declarado_pelo_titular'].includes(s)) ||
+        (p.identificadoPor === 'nome' && identidade?.sinais.includes('identificado_por_cpf')) // o mesmo número também veio pelo CPF
       const revisarIdentidade = !resolvida && ((Boolean(p.parteNome) && ![nomeReferencia, nomeAutorizado].map(chaveNome).includes(chaveNome(p.parteNome))) ||
         (p.identificadoPor !== undefined && p.identificadoPor !== 'cpf'))
       if (revisarIdentidade) possiveisHomonimos++
@@ -79,7 +80,10 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
     for (const c of cobertura || []) {
       const como = { cpf: 'pelo CPF', nome: 'pelo nome', certidao: 'da certidão' }[c.meio]
       if (c.situacao === 'falha') alerta('judicial', 'tribunal_nao_consultado', `A consulta ${como} no ${c.tribunal} falhou (${c.erro}): processos desse tribunal podem estar faltando.`)
-      if (c.certidao?.consta) alerta('judicial', 'acao_trabalhista', `A certidão do ${c.tribunal} é positiva: consta ação trabalhista. A lista não é obtida pelo CPF; ler a certidão e conferir com o titular.`)
+      if (c.certidao?.consta) {
+        const listaPeloNome = (cobertura || []).some(o => o.tribunal === c.tribunal && o.meio === 'nome' && o.situacao === 'ok')
+        alerta('judicial', 'acao_trabalhista', `A certidão do ${c.tribunal} é positiva: consta ação trabalhista. ${listaPeloNome ? 'A lista abaixo veio da busca pelo nome e pode não estar completa' : 'A lista não é obtida pelo CPF'}; ler a certidão e conferir com o titular.`)
+      }
     }
     if (!fontes.judicial.dados.completo) alerta('judicial', 'cobertura_parcial', 'Nem todas as consultas ou páginas de resultados foram obtidas: a lista pode estar incompleta.')
     if (possiveisHomonimos) alerta('judicial', 'possivel_homonimo', `${possiveisHomonimos} processo(s) com identidade a conferir (achado só pelo nome ou com nome de parte diferente): possível homônimo.`)
@@ -87,7 +91,7 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
     if (soDeclarados) alerta('judicial', 'declarado_nao_encontrado', `${soDeclarados} processo(s) declarado(s) pelo titular não apareceram em nenhuma busca: entraram pela declaração, e a cobertura das buscas é incompleta para este titular.`)
     // Nome com até duas palavras (fora de/da/dos) é compartilhado por muita gente.
     if (porNome && chaveNome(nomeAutorizado).split(' ').length <= 2) alerta('judicial', 'nome_curto', 'O nome do titular tem só duas palavras: na busca pelo nome, a chance de homônimo é alta.')
-    if (homonimosProvaveis) alerta('judicial', 'homonimo_provavel', `${homonimosProvaveis} processo(s) trazem, junto do nome, o CPF de outra pessoa: provável homônimo. Conferir e, se for o caso, descartar.`)
+    if (homonimosProvaveis) alerta('judicial', 'homonimo_provavel', `${homonimosProvaveis} processo(s) trazem, junto do nome, o CPF de outra pessoa: indício de homônimo. Ler a publicação antes de decidir.`)
     const cobrancas = grupos.reu.filter(p => COBRANCA.test(normalizarNome(p.classe)))
     if (cobrancas.length) alerta('judicial', 'reu_em_cobranca', `${cobrancas.length} processo(s) em que o titular é réu em cobrança, execução ou despejo: conferir valor e situação.`)
     if (grupos.autor.length && !grupos.reu.length && !grupos.outros.length) alerta('judicial', 'somente_autor', 'Em todos os processos encontrados o titular é autor (foi quem entrou com a ação).')

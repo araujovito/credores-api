@@ -314,7 +314,7 @@ test('identidade na análise: sinais do DJEN, decisão por processo, homônimo a
   const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
   const a = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
   assert.equal(a.resumo.judicial.reu.length + a.resumo.judicial.autor.length, 3)
-  assert.throws(() => ctx.servico.decidirIdentidade('op2', a.id, { decisoes: [{ numero: OUTRO, decisao: 'homonimo' }] }), e => e.codigo === 'em_andamento')
+  assert.throws(() => ctx.servico.decidirIdentidade('op2', a.id, { nota: 'x', decisoes: [{ numero: OUTRO, decisao: 'homonimo' }] }), e => e.codigo === 'em_andamento')
   await ctx.servico.aguardarSegundoPlano()
   assert.equal(pedidos[0].cpf, CPF.replace(/\D/g, ''), 'o CPF do titular vai só para a comparação local')
   let c = ctx.servico.obterAnalise('op1', a.id)
@@ -334,7 +334,7 @@ test('identidade na análise: sinais do DJEN, decisão por processo, homônimo a
   assert.equal(m.incluidos.length, 3)
 
   // Decisão: mesma regra da revisão (não pode ser quem executou), número tem de estar na análise.
-  const decidir = (op, decisoes) => ctx.servico.decidirIdentidade(op, a.id, { decisoes })
+  const decidir = (op, decisoes, nota = 'Conferido com o titular') => ctx.servico.decidirIdentidade(op, a.id, { decisoes, nota })
   assert.throws(() => decidir('op1', [{ numero: OUTRO, decisao: 'homonimo' }]), e => e.codigo === 'revisor_igual_executor')
   assert.throws(() => decidir('op2', [{ numero: POR_CPF, decisao: 'homonimo' }]), e => e.codigo === 'identificado_por_cpf')
   assert.throws(() => decidir('op2', [{ numero: '0009999-48.2025.8.19.0001', decisao: 'titular' }]), e => ['processo_nao_encontrado', 'numero_invalido'].includes(e.codigo))
@@ -366,7 +366,7 @@ test('identidade: conferência manual confirma processo sem sinal', async () => 
   const a = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
   await ctx.servico.aguardarSegundoPlano()
   assert.equal(ctx.servico.obterAnalise('op1', a.id).andamentos.processos[POR_NOME].identidade.conclusao, 'sem_sinal')
-  const c = ctx.servico.decidirIdentidade('op2', a.id, { decisoes: [{ numero: POR_NOME, decisao: 'titular' }] })
+  const c = ctx.servico.decidirIdentidade('op2', a.id, { nota: 'Titular confirmou por telefone', decisoes: [{ numero: POR_NOME, decisao: 'titular' }] })
   assert.deepEqual(c.andamentos.processos[POR_NOME].identidade, { conclusao: 'confirmado', sinais: ['conferido_na_revisao'] })
   assert.ok(!c.alertas.some(x => x.codigo === 'possivel_homonimo'))
   assert.equal(c.identidades[POR_NOME].por, 'op2')
@@ -398,6 +398,101 @@ test('processos declarados pelo titular: confirmam, entram mesmo sem busca achar
   const c = ctx.servico.obterAnalise('op1', a.id)
   assert.equal(c.andamentos.processos[OUTRO].situacao, 'ativo', 'o declarado também ganha andamentos')
   assert.deepEqual(c.andamentos.processos[OUTRO].identidade, { conclusao: 'confirmado', sinais: ['declarado_pelo_titular'] })
-  assert.throws(() => ctx.servico.decidirIdentidade('op2', a.id, { decisoes: [{ numero: POR_NOME, decisao: 'homonimo' }] }), e => e.codigo === 'declarado_pelo_titular')
+  assert.throws(() => ctx.servico.decidirIdentidade('op2', a.id, { nota: 'x', decisoes: [{ numero: POR_NOME, decisao: 'homonimo' }] }), e => e.codigo === 'declarado_pelo_titular')
   assert.equal(ctx.servico.incluirMonitoramento('op1', aut.id, { analiseId: a.id }).incluidos.length, 3)
+})
+
+test('identidade (revisão da rodada 1): confirmado não se descarta, descarte vale para o titular inteiro, revisão reabre', async () => {
+  const dj = datajudFalso()
+  // Fornecedor que devolve o número sem máscara: tudo tem de casar pelos dígitos.
+  const judicial = { nome: 'fixo', consultar: async () => ({ dados: { completo: true, processos: [
+    { numeroCnj: POR_CPF, polo: 'Réu', classe: 'Execução', situacao: 'Ativo', identificadoPor: 'cpf' },
+    { numeroCnj: POR_NOME.replace(/\D/g, ''), polo: 'Autor', classe: 'Procedimento', situacao: 'Ativo', identificadoPor: 'nome' },
+    { numeroCnj: OUTRO, polo: 'Réu', classe: 'Cobrança', situacao: 'Ativo', identificadoPor: 'nome' },
+  ] }, custoCentavos: 0 }) }
+  let limite = true
+  const chamadasDjen = []
+  const djen = { publicacoesDoProcesso: async digitos => {
+    chamadasDjen.push(digitos)
+    if (limite) throw new ErroFonte('limite_fornecedor')
+    return { total: 1, partes: [{ nome: 'MARINA EXEMPLO', polo: 'Réu' }, { nome: 'TERCEIRO SIGILOSO', polo: 'Autor' }], advogados: [{ nome: 'DR. X', oab: 'RJ1' }], publicacoes: [{ data: '2026-12-01', texto: 'texto da decisão' }],
+      cpfNoTexto: digitos === POR_NOME.replace(/\D/g, '') ? 'completo' : null, outroCpfJuntoAoNome: false }
+  } }
+  const ctx = montar({ datajud: dj, djen, env: { PUBLICACOES_DJEN: 'ativado' }, fornecedores: { judicial } })
+  const analisar = async autId => { const x = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: autId, fontes: ['judicial'] }); await ctx.servico.aguardarSegundoPlano(); return x }
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const aut2 = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const a = await analisar(aut.id)
+
+  // DJEN no limite: a conferência fica pendente (parcial) e pode ser refeita sem repetir o DataJud.
+  let c = ctx.servico.obterAnalise('op1', a.id)
+  assert.equal(c.andamentos.situacao, 'parcial')
+  assert.equal(chamadasDjen.length, 1, 'parou no primeiro 429')
+  const noDatajud = dj.chamadas.length
+  limite = false
+  ctx.servico.atualizarAndamentos('op1', a.id)
+  await ctx.servico.aguardarSegundoPlano()
+  c = ctx.servico.obterAnalise('op1', a.id)
+  assert.equal(c.andamentos.situacao, 'concluido')
+  assert.equal(dj.chamadas.length, noDatajud, 'só o DJEN foi refeito')
+  assert.equal(c.andamentos.processos[POR_NOME].identidade.conclusao, 'confirmado', 'número sem máscara recebe os sinais')
+  assert.throws(() => ctx.servico.atualizarAndamentos('op1', a.id), e => e.codigo === 'sem_processos')
+
+  const b = await analisar(aut.id)       // segunda análise, mesma autorização
+  const d = await analisar(aut2.id)      // terceira, outra autorização do mesmo CPF
+  ctx.servico.incluirMonitoramento('op1', aut.id, { numeros: [OUTRO] })
+  ctx.servico.incluirMonitoramento('op1', aut2.id, { numeros: [OUTRO] })
+  ctx.servico.revisarAnalise('op2', a.id, { decisao: 'conferida', nota: 'Tudo conferido' })
+
+  const decidir = (decisoes, nota = 'Titular mora em outro estado; não é ele') => ctx.servico.decidirIdentidade('op2', a.id, { decisoes, nota })
+  assert.throws(() => ctx.servico.decidirIdentidade('op2', a.id, { decisoes: [{ numero: OUTRO, decisao: 'homonimo' }] }), e => e.status === 400, 'nota é obrigatória')
+  assert.throws(() => decidir([{ numero: OUTRO, decisao: 'titular' }, { numero: OUTRO.replace(/\D/g, ''), decisao: 'homonimo' }]), e => e.codigo === 'numero_repetido')
+  assert.throws(() => decidir([{ numero: POR_NOME, decisao: 'homonimo' }]), e => e.codigo === 'identidade_confirmada', 'CPF do titular no texto: não se descarta')
+  // Confirmado na revisão só se descarta depois de desfazer a confirmação.
+  decidir([{ numero: OUTRO, decisao: 'titular' }])
+  assert.throws(() => decidir([{ numero: OUTRO, decisao: 'homonimo' }]), e => e.codigo === 'identidade_confirmada')
+  assert.throws(() => decidir([{ numero: POR_CPF, decisao: 'pendente' }]), e => e.codigo === 'sem_decisao')
+  decidir([{ numero: OUTRO, decisao: 'pendente' }])
+  c = ctx.servico.obterAnalise('op1', a.id)
+  assert.equal(c.revisao.situacao, 'pendente', 'decisão depois da revisão reabre a revisão')
+  assert.equal(c.revisaoAnterior.nota, 'Tudo conferido')
+
+  c = decidir([{ numero: OUTRO, decisao: 'homonimo' }])
+  assert.equal(c.andamentos.situacao, 'concluido')
+  assert.deepEqual(c.andamentos.resumo, { ativos: 0, encerrados: 0, indefinidos: 2, falhas: 0, naoConsultados: 0 })
+  assert.equal(c.decisoesIdentidade.at(-1).nota, 'Titular mora em outro estado; não é ele')
+  // Some de todas as análises e de todo o monitoramento do titular.
+  const tudo = JSON.stringify(ctx.servico.dadosDoTitular('admin', { cpf: CPF }))
+  assert.ok(!tudo.includes(OUTRO) && !tudo.includes(OUTRO.replace(/\D/g, '')), 'nenhum resto do homônimo')
+  for (const outra of [b, d]) assert.equal(ctx.servico.obterAnalise('op1', outra.id).homonimosDescartados, 1)
+  assert.equal(ctx.db.prepare('select count(*) n from monitorados').get().n, 0)
+  assert.equal(ctx.db.prepare("select count(*) n from auditoria where acao = 'monitoramento.encerrado' and detalhe like '%homonimo%'").get().n, 2)
+  const aud = ctx.db.prepare("select detalhe from auditoria where acao = 'analise.identidade_decidida' order by id desc").get().detalhe
+  assert.ok(aud.includes('sem_sinal') && aud.includes('outrasAnalises') && !aud.includes('5009999'))
+
+  // Análise nova não traz o descartado de volta; desfazer o descarte libera.
+  const nova = await analisar(aut.id)
+  assert.equal(nova.resumo.judicial.quantidade, 2)
+  assert.equal(nova.homonimosDescartados, 1)
+  ctx.servico.decidirIdentidade('op2', nova.id, { nota: 'Descarte feito por engano', decisoes: [{ numero: OUTRO, decisao: 'pendente' }] })
+  const volta = await analisar(aut.id)
+  assert.equal(volta.resumo.judicial.quantidade, 3)
+
+  // Resposta ao titular: de processo não confirmado não vão partes, advogados nem texto.
+  const acesso = ctx.servico.dadosDoTitular('admin', { cpf: CPF })
+  const ultimo = acesso.analises.at(-1).andamentos.processos
+  assert.equal(ultimo[OUTRO].terceirosOmitidos, true)
+  assert.ok(!JSON.stringify(ultimo[OUTRO]).includes('TERCEIRO SIGILOSO'))
+  assert.ok(ultimo[POR_NOME].partes.length, 'do confirmado, vai')
+
+  // Quem repetiu a execução também é executor.
+  ctx.db.prepare('update analises set reexecutada_por = ? where id = ?').run('op3', b.id)
+  assert.throws(() => ctx.servico.revisarAnalise('OP3', b.id, { decisao: 'conferida', nota: 'ok' }), e => e.codigo === 'revisor_igual_executor')
+  assert.throws(() => ctx.servico.decidirIdentidade('op3', b.id, { nota: 'x', decisoes: [{ numero: POR_NOME, decisao: 'titular' }] }), e => e.codigo === 'revisor_igual_executor')
+
+  // Eliminação leva a lembrança dos descartes.
+  ctx.servico.decidirIdentidade('op2', volta.id, { nota: 'Conferido de novo: não é o titular', decisoes: [{ numero: OUTRO, decisao: 'homonimo' }] })
+  assert.equal(ctx.db.prepare('select count(*) n from homonimos_descartados').get().n, 1)
+  ctx.servico.eliminarTitular('admin', { cpf: CPF })
+  assert.equal(ctx.db.prepare('select count(*) n from homonimos_descartados').get().n, 0)
 })
