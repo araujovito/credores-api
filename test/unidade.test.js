@@ -434,3 +434,60 @@ test('cifra: dois blocos do mesmo conteúdo começam diferente (a marca do cache
   const [a, b] = [cifrarJson(chave, { x: 1 }, 'analise:1'), cifrarJson(chave, { x: 1 }, 'analise:1')]
   assert.notEqual(Buffer.from(a.subarray(0, 48)).toString('hex'), Buffer.from(b.subarray(0, 48)).toString('hex'))
 })
+
+test('desfecho estimado (rodada 7): dois "JULGO", capítulo acessório, negações nos tipos novos, citações que são a decisão', () => {
+  const { desfechoDe } = require('../src/resumo-processo')
+  const um = (texto, polo) => { const d = desfechoDe([{ data: '2026-01-10', texto }], null, polo); return d ? `${d.tipo}/${d.paraOTitular}` : null }
+  const casos = [
+    ['Autor', 'JULGO PROCEDENTE o pedido de danos materiais e JULGO IMPROCEDENTE o pedido de danos morais.', 'misto/indefinido'],
+    ['Réu', 'JULGO IMPROCEDENTE o pedido de danos morais e JULGO PROCEDENTE o pedido de restituição dos valores.', 'misto/indefinido'],
+    ['Réu', 'JULGO PARCIALMENTE PROCEDENTE o pedido em face do primeiro réu e JULGO IMPROCEDENTE o pedido em face de MARINA EXEMPLO.', 'misto/indefinido'],
+    ['Autor', 'Ante o exposto, JULGO IMPROCEDENTE o pedido inicial, art. 487, I, do CPC. Julgo procedente o pedido de justiça gratuita.', 'improcedente/desfavoravel'],
+    ['Réu', 'JULGO PROCEDENTE o pedido para condenar a ré em R$ 5.000,00. Julgo improcedente a impugnação ao valor da causa.', 'procedente/desfavoravel'],
+    ['Réu', 'JULGO PROCEDENTE o pedido e julgo improcedente a impugnação à gratuidade.', 'procedente/desfavoravel'],
+    ['Autor', 'Na ação de cobrança, JULGO PROCEDENTE o pedido. Na ação declaratória conexa, JULGO IMPROCEDENTE o pedido.', 'misto/indefinido'],
+    ['Autor', 'JULGO PROCEDENTE o pedido para condenar o réu em R$ 8.000,00. JULGO IMPROCEDENTE o pedido de condenação do autor por litigância de má-fé.', 'procedente/favoravel'],
+    ['Autor', 'ACORDAM, por maioria, em negar provimento ao recurso, vencido o relator, que dava provimento para julgar procedente o pedido.', 'recurso_desprovido/indefinido'],
+    ['Autor', 'Reconheço a prescrição das parcelas anteriores a 2019 e julgo procedente em parte o pedido.', 'procedente_em_parte/parcial'],
+    ['Autor', 'Afasto a prescrição arguida pelo réu e declaro saneado o feito.', null],
+    ['Autor', 'Declaro a decadência do direito de reclamar pelos vícios e julgo extinto o processo, art. 487, II.', 'prescricao/desfavoravel'],
+    ['Autor', 'Declaro a prescrição da pretensão relativa às parcelas vencidas antes de 10/03/2019. Especifiquem as partes as provas.', null],
+    ['Autor', 'Declaro a prescrição da pretensão executiva e JULGO PROCEDENTES os embargos à execução.', null],
+    ['Réu', 'Reconheço a prescrição da pretensão deduzida na reconvenção. Prossiga-se quanto ao pedido principal.', null],
+    ['Réu', 'NÃO HOMOLOGO o reconhecimento do pedido, por versar direito indisponível.', null],
+    ['Autor', 'HOMOLOGO a renúncia ao direito de recorrer manifestada pelas partes.', null],
+    ['Autor', 'NÃO HOMOLOGO a renúncia ao direito sobre o qual se funda a ação, porque o advogado não tem poderes especiais.', null],
+    ['Autor', 'Homologo o reconhecimento do pedido de exclusão do nome dos cadastros e JULGO IMPROCEDENTE o pedido de danos morais.', 'improcedente/desfavoravel'],
+    ['Autor', 'JULGO PROCEDENTE o pedido inicial e rejeito os pedidos formulados na reconvenção.', 'procedente/favoravel'],
+    ['Autor', 'Rejeito os pedidos do réu de expedição de ofício ao INSS e de suspensão do feito.', null],
+    ['Autor', 'Acolho em parte os pedidos do exequente para determinar a penhora de 10% do salário.', null],
+    ['Autor', 'resolve o Juízo REJEITAR os pedidos formulados na inicial.', 'improcedente/desfavoravel'],
+    ['Réu', 'Diga o autor sobre o precedente (Relator Des. Fulano): APELAÇÃO. RECURSO CONHECIDO E PROVIDO. Intime-se.', null],
+    ['Réu', 'Nego seguimento ao recurso especial, art. 1.030, I, do CPC.', 'recurso_desprovido/indefinido'],
+    ['Autor', 'JULGO PROCEDENTE o pedido para condenar o réu a: "a) pagar R$ 1.000,00; b) retirar o nome do cadastro".', 'procedente/favoravel'],
+    ['Autor', 'Ficam as partes intimadas da sentença, cujo dispositivo segue: "JULGO IMPROCEDENTE o pedido, art. 487, I, do CPC."', 'improcedente/desfavoravel'],
+    ['Autor', 'O réu alegou: "não devo nada. É o relatório. Decido. JULGO PROCEDENTE o pedido para condenar o réu.', 'procedente/favoravel'],
+    ['Autor', 'A cláusula \u201cquinta" é abusiva. JULGO PROCEDENTE o pedido para declarar \u201cnula\u201d a cláusula.', 'procedente/favoravel'],
+    ['Réu', 'JULGO EXTINTO o processo, sem resolução do mérito, art. 485, VI, do CPC, em relação ao réu BANCO UM S.A., prosseguindo-se quanto aos demais.', null],
+    ['Autor', 'JULGO PROCEDENTE o pedido em face de BANCO UM S.A. JULGO IMPROCEDENTE o pedido contraposto.', 'procedente/favoravel'],
+    ['Réu', 'JULGO IMPROCEDENTE o pedido em face de EMPRESA UM, com sede na Av. Brasil, 100, e PROCEDENTE o pedido em face de MARINA EXEMPLO.', 'misto/indefinido'],
+    ['Autor', 'HOMOLOGO o acordo parcial quanto aos alimentos e determino o prosseguimento quanto à partilha.', null],
+  ]
+  for (const [polo, texto, esperado] of casos) assert.equal(um(texto, polo), esperado, texto)
+  // Citação de recurso num despacho posterior não mexe na sentença; agravo de instrumento não conhecido não a "mantém".
+  const seq = pubs => desfechoDe(pubs.map(([data, texto]) => ({ data, texto })), null, 'Autor')
+  const s3 = seq([['2026-03-01', 'Vista ao réu sobre o voto do relator em caso análogo: RECURSO PROVIDO. Intime-se.'], ['2026-01-10', 'JULGO PROCEDENTE o pedido.']])
+  assert.deepEqual([s3.tipo, s3.mantidaEmRecurso], ['procedente', undefined])
+  const s5 = seq([['2026-03-01', 'Não conheço do agravo de instrumento interposto contra a decisão que indeferiu a penhora.'], ['2026-01-10', 'JULGO PROCEDENTE o pedido.']])
+  assert.deepEqual([s5.tipo, s5.mantidaEmRecurso], ['procedente', undefined])
+  // Trecho: intervalo de anos fica; frase terminada em "fls." encerra antes do comando seguinte; número de 11 dígitos no fim da frase sai.
+  const t1 = seq([[null, 'JULGO PROCEDENTE o pedido para condenar o réu a restituir as parcelas de 2019-2020.']]).trecho
+  assert.ok(t1.includes('parcelas de 2019-2020'))
+  const t2 = seq([[null, 'JULGO PROCEDENTE o pedido, conforme planilha de fls. Intime-se JOAO TERCEIRO, residente na Rua A, 10, telefone 21999998888.']]).trecho
+  assert.ok(!t2.includes('JOAO') && !t2.includes('21999998888'), t2)
+  const t3 = seq([[null, 'JULGO PROCEDENTE o pedido para condenar JOAO TERCEIRO, celular 21999998888.']]).trecho
+  assert.ok(!t3.includes('21999998888'), t3)
+  const inicio = Date.now()
+  for (const t of ['\u201c'.repeat(200000), 'vencido '.repeat(25000) + 'JULGO PROCEDENTE', 'JULGO PROCEDENTE S.A. '.repeat(9000), 'DECIDO '.repeat(28000), 'REJEITO os pedidos '.repeat(10000)]) seq([[null, t]])
+  assert.ok(Date.now() - inicio < 5000, `levou ${Date.now() - inicio} ms`)
+})
