@@ -6,6 +6,7 @@ const { cifrar, decifrar, cifrarJson, decifrarJson, hmacCpf, sha256 } = require(
 const { transacao } = require('./banco')
 const { validarResposta, ErroFonte } = require('./fornecedores/contrato')
 const { consolidar } = require('./consolidar')
+const { criarDatajud, analisarNumeroCnj } = require('./datajud')
 
 class ErroServico extends Error {
   constructor(status, codigo, mensagem) { super(mensagem); this.status = status; this.codigo = codigo }
@@ -26,7 +27,7 @@ const textoObrigatorio = (v, campo, max = 300) => {
   return v.trim()
 }
 
-function criarServico({ db, config, fornecedores }) {
+function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.env) }) {
   const { chaveCifra, chaveHmac } = config
   const fuso = config.env.FUSO || 'America/Sao_Paulo'
   const hoje = () => new Intl.DateTimeFormat('sv-SE', { timeZone: fuso }).format(config.agora())
@@ -390,6 +391,37 @@ function criarServico({ db, config, fornecedores }) {
     return linhas.map(l => ({ id: l.id, em: new Date(l.em).toISOString(), operador: l.operador, acao: l.acao, alvo: l.alvo, detalhe: l.detalhe ? JSON.parse(l.detalhe) : null }))
   }
 
+  // ---------- processos (DataJud) ----------
+
+  // Capa e andamentos de um processo pelo número CNJ. Não envolve CPF nem
+  // titular (o DataJud não traz as partes), por isso não exige autorização;
+  // toda consulta vai para a auditoria e para as métricas.
+  async function consultarProcesso(operador, numero) {
+    if (!datajud) throw new ErroServico(503, 'datajud_desativado', 'Consulta ao DataJud desativada. Defina DATAJUD=ativado.')
+    const cnj = analisarNumeroCnj(numero)
+    if (cnj.erro) throw invalido(cnj.erro, 'numero_cnj_invalido')
+    const inicio = Date.now()
+    const controle = new AbortController()
+    const temporizador = setTimeout(() => controle.abort(), config.tempoLimiteDatajudMs)
+    let resultado, erro
+    try {
+      resultado = await datajud.consultar(cnj, { signal: controle.signal })
+    } catch (e) {
+      erro = controle.signal.aborted ? 'tempo_esgotado' : e instanceof ErroFonte ? e.codigo : 'erro_fornecedor'
+    } finally {
+      clearTimeout(temporizador)
+    }
+    db.prepare('insert into chamadas_fornecedor (em, fonte, fornecedor, situacao, codigo_erro, duracao_ms, custo_centavos) values (?, ?, ?, ?, ?, ?, ?)')
+      .run(config.agora(), 'processo', datajud.nome, erro ? 'falha' : 'ok', erro ?? null, Date.now() - inicio, null)
+    auditar(operador, 'processo.consultado', cnj.formatado, { tribunal: cnj.tribunal, ...(erro ? { erro } : { encontrado: resultado.encontrado }) })
+    if (erro === 'tempo_esgotado') throw new ErroServico(504, 'tempo_esgotado', 'O DataJud não respondeu dentro do tempo limite.')
+    if (erro === 'credencial_recusada') throw new ErroServico(502, 'datajud_chave_recusada', 'O DataJud recusou a chave pública: o CNJ pode tê-la trocado. Atualize DATAJUD_CHAVE (ver docs/API.md).')
+    if (erro === 'limite_fornecedor') throw new ErroServico(503, 'datajud_ocupado', 'O DataJud limitou as consultas. Tente de novo em alguns minutos.')
+    if (/^http_5\d\d$/.test(erro)) throw new ErroServico(503, 'datajud_indisponivel', `O DataJud está fora do ar ou instável (${erro}). Tente de novo mais tarde.`)
+    if (erro) throw new ErroServico(502, 'datajud_falhou', `O DataJud falhou (${erro}).`)
+    return resultado
+  }
+
   function situacaoFontes() {
     return Object.fromEntries(FONTES.map(f => [f, fornecedores[f] ? fornecedores[f].nome : 'sem_integracao']))
   }
@@ -398,6 +430,7 @@ function criarServico({ db, config, fornecedores }) {
     registrarAutorizacao, obterAutorizacao, obterTermo, revogarAutorizacao,
     executarAnalise, obterAnalise, listarAnalises, obterDocumento, revisarAnalise,
     dadosDoTitular, eliminarTitular, expurgar, recuperarInterrompidas, metricas, listarAuditoria, situacaoFontes,
+    consultarProcesso,
   }
 }
 

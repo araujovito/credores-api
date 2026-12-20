@@ -44,7 +44,7 @@ function iniciar(env = process.env) {
 
 if (require.main === module) {
   try { iniciar() } catch (e) {
-    if (e instanceof ErroConfig || /FONTE_|HTTPS|URL/.test(e.message)) { console.error('Configuração inválida:', e.message); process.exit(2) }
+    if (e instanceof ErroConfig || /FONTE_|HTTPS|URL|DATAJUD/.test(e.message)) { console.error('Configuração inválida:', e.message); process.exit(2) }
     throw e
   }
 }

@@ -25,6 +25,7 @@ const ROTAS = [
   ['POST', '/v1/titulares/acesso', (s, r) => s.dadosDoTitular(r.operador, r.corpo)],
   ['POST', '/v1/titulares/eliminacao', (s, r) => s.eliminarTitular(r.operador, r.corpo)],
   ['POST', '/v1/manutencao/expurgo', (s, r) => s.expurgar(r.operador)],
+  ['GET', '/v1/processos/:numero', (s, r) => s.consultarProcesso(r.operador, r.p.numero)],
   ['GET', '/v1/metricas', (s, r) => s.metricas(r.operador, r.q)],
   ['GET', '/v1/auditoria', (s, r) => ({ eventos: s.listarAuditoria(r.operador, r.q) })],
 ].map(([metodo, padrao, fn, status = 200]) => ({

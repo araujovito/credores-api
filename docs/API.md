@@ -127,7 +127,49 @@ Na fonte criminal, `dados.resultado` pode ser `nada_consta`, `consta` ou `nao_em
 - `POST /v1/titulares/acesso` com `{"cpf": "…"}`: tudo o que existe sobre o CPF (autorizações e análises completas).
 - `POST /v1/titulares/eliminacao` com `{"cpf": "…"}`: apaga autorizações, análises e documentos do CPF. Fica na auditoria só o HMAC do CPF e a contagem.
 
-## 6. Operação
+## 6. Processo pelo número — `GET /v1/processos/{numero}`
+
+Capa e andamentos de um processo, pela [API pública do DataJud](https://datajud-wiki.cnj.jus.br/api-publica/) (CNJ). Gratuita e oficial, cobre todos os tribunais menos o STF. Ligue com `DATAJUD=ativado`.
+
+**O DataJud não traz as partes** (nome, CPF). Serve para acompanhar um processo já conhecido, não para descobrir os processos de um CPF. Por isso a rota não exige autorização do titular. Toda consulta vai para a auditoria (`processo.consultado`, com o tribunal) e para as métricas (fonte `processo`).
+
+`{numero}`: os 20 dígitos do número CNJ, sem pontuação. O dígito verificador é conferido antes da chamada, e o tribunal sai do próprio número (`8.19` é TJRJ, `5.01` é TRT1, `4.02` é TRF2, `6.19` é TRE-RJ).
+
+```json
+{
+  "numeroCnj": "0007308-94.2025.8.19.0038",
+  "tribunal": "TJRJ",
+  "encontrado": true,
+  "registros": [{
+    "grau": "G1",
+    "classe": { "codigo": 1268, "nome": "Medidas Protetivas de urgência (Lei Maria da Penha) Criminal" },
+    "assuntos": [{ "codigo": 10949, "nome": "Violência Doméstica Contra a Mulher" }],
+    "orgaoJulgador": { "codigo": 63691, "nome": "NOVA IGUACU J VIO DOM FAM", "municipioIbge": 3303500 },
+    "sistema": null,
+    "formato": "Eletrônico",
+    "dataAjuizamento": "2025-06-20",
+    "nivelSigilo": 0,
+    "atualizadoEm": "2026-11-10T18:41:58.065Z",
+    "totalMovimentos": 65,
+    "movimentos": [{ "data": "2026-03-19T18:42:02.000Z", "codigo": 246, "nome": "Definitivo" }]
+  }]
+}
+```
+
+- Um registro por grau (G1, G2, JE…). `movimentos` vem do mais recente para o mais antigo, até 500.
+- `sistema: null` quando o tribunal não informou (o DataJud devolve "Inválido").
+- `encontrado: false` se o número é válido mas não está na base: processo recente, sigiloso ou não enviado pelo tribunal.
+
+| Erro | Quando |
+|---|---|
+| 400 `numero_cnj_invalido` | não tem 20 dígitos, dígito verificador errado ou tribunal fora do DataJud |
+| 503 `datajud_desativado` | `DATAJUD` não está `ativado` |
+| 503 `datajud_ocupado` | o DataJud limitou as consultas (HTTP 429, intermitente): tentar de novo em alguns minutos |
+| 503 `datajud_indisponivel` | o DataJud respondeu erro 5xx (instável) |
+| 504 `tempo_esgotado` | passou de `TEMPO_LIMITE_MS_DATAJUD` (padrão 90 s; respostas levam 15 a 50 s) |
+| 502 `datajud_chave_recusada` | o CNJ trocou a chave pública: copiar a vigente em [datajud-wiki.cnj.jus.br/api-publica/acesso](https://datajud-wiki.cnj.jus.br/api-publica/acesso) para `DATAJUD_CHAVE` |
+
+## 7. Operação
 
 - `GET /saude` (sem autenticação): `{"ok": true}`.
 - `GET /v1/fontes`: fornecedor ativo em cada fonte.

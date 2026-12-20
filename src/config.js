@@ -64,6 +64,8 @@ function carregarConfig(env = process.env) {
     tempoLimiteMs: inteiro(env, 'TEMPO_LIMITE_MS', 15000, 100, 120000),
     // Fontes lentas (ex.: emissão de certidão) podem ter limite próprio.
     tempoLimitePorFonte: Object.fromEntries(FONTES.map(f => [f, inteiro(env, `TEMPO_LIMITE_MS_${f.toUpperCase()}`, inteiro(env, 'TEMPO_LIMITE_MS', 15000, 100, 120000), 100, 600000)])),
+    // DataJud responde em 15 a 50 s: limite próprio, folgado.
+    tempoLimiteDatajudMs: inteiro(env, 'TEMPO_LIMITE_MS_DATAJUD', 90000, 100, 600000),
     retencaoAnaliseDias: inteiro(env, 'RETENCAO_ANALISE_DIAS', 30, 1, 3650),
     retencaoAutorizacaoDias: inteiro(env, 'RETENCAO_AUTORIZACAO_DIAS', 1825, 0, 7300),
     retencaoAuditoriaDias: inteiro(env, 'RETENCAO_AUDITORIA_DIAS', 1825, 30, 7300),
