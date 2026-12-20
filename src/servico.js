@@ -757,7 +757,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     if (andamentosEmCurso.has(linha.id)) throw new ErroServico(409, 'em_andamento', 'A busca de andamentos desta análise ainda está em execução: aguarde para decidir.')
     const pedidos = new Map()
     for (const d of decisoes) {
-      const digitos = soDigitos(d?.numero)
+      const digitos = soDigitos(typeof d?.numero === 'string' ? d.numero : '')
       if (typeof d?.numero !== 'string' || digitos.length < 15 || digitos.length > 25) throw invalido('numero deve ser o número do processo como aparece na análise.', 'numero_invalido')
       if (!['titular', 'homonimo', 'pendente'].includes(d.decisao)) throw invalido('decisao deve ser titular, homonimo ou pendente.')
       if (pedidos.has(digitos)) throw invalido('O mesmo processo aparece mais de uma vez no pedido.', 'numero_repetido')
@@ -890,13 +890,22 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     }
     // O panorama soma desfechos e posições de processos que podem ser de outra pessoa: também não vai.
     const semPanorama = a => { if (!a.resumo?.judicial?.panorama) return a; const { panorama, ...judicial } = a.resumo.judicial; return { ...a, resumo: { ...a.resumo, judicial } } }
-    const semTerceiros = a => (!a.andamentos?.processos ? a : { ...(Object.values(a.andamentos.processos).some(v => v.identidade?.conclusao !== 'confirmado') ? semPanorama(semNotas(a)) : a), andamentos: { ...a.andamentos, processos: Object.fromEntries(Object.entries(a.andamentos.processos).map(([n, v]) => {
+    // A decisão olha TODOS os processos da análise (não só os que já têm andamentos): com um só não confirmado, notas e panorama não vão.
+    const temNaoConfirmado = l => {
+      try {
+        const r = decifrarJson(chaveCifra, l.resultado, `analise:${l.id}`)
+        if (r.fontes?.judicial?.situacao !== 'ok') return false
+        const t = titularDaAnalise(l.id, r)
+        return Object.values(avaliarIdentidades(r.fontes.judicial.dados.processos, r.andamentos?.processos, r.identidades, t.nomes, t.declarados)).some(v => v.conclusao !== 'confirmado')
+      } catch { return true }
+    }
+    const semTerceiros = (a0, restrito) => { const a = restrito ? semPanorama(semNotas(a0)) : a0; return (!a.andamentos?.processos ? a : { ...a, andamentos: { ...a.andamentos, processos: Object.fromEntries(Object.entries(a.andamentos.processos).map(([n, v]) => {
       if (v.identidade?.conclusao === 'confirmado') return [n, v]
       const { partes, advogados, publicacoes, resumo, desfechoLido, ...resto } = v
       const { advogadoEmComum, ...identidade } = resto.identidade ?? {}
       return [n, { ...resto, ...(resto.identidade ? { identidade } : {}), terceirosOmitidos: true }]
-    })) } })
-    const analises = db.prepare('select * from analises where cpf_hmac = ? order by criada_em').all(cpfHmac).map(l => semTerceiros(montarAnalise(l, true)))
+    })) } }) }
+    const analises = db.prepare('select * from analises where cpf_hmac = ? order by criada_em').all(cpfHmac).map(l => semTerceiros(montarAnalise(l, true), Boolean(l.resultado) && temNaoConfirmado(l)))
     // O mesmo vale para o acompanhamento: texto de publicação só de processo confirmado em alguma análise do titular.
     const confirmados = confirmadosDoTitular(cpfHmac)
     const monitorados = db.prepare('select * from monitorados where cpf_hmac = ? order by criado_em').all(cpfHmac).map(l => ({ m: montarMonitorado(l, { comEstado: true }), marcado: Boolean(l.confirmado) })).map(({ m, marcado }) => (marcado || confirmados.has(soDigitos(m.numeroCnj)) ? m : {
@@ -1132,7 +1141,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const validos = new Map(), recusados = []
     for (const n of candidatos) {
       const cnj = analisarNumeroCnj(n)
-      if (cnj.erro) recusados.push({ numero: String(n).slice(0, 40), motivo: cnj.erro })
+      if (cnj.erro) recusados.push({ numero: soTexto(n).slice(0, 40), motivo: cnj.erro })
       else validos.set(cnj.digitos, cnj)
     }
     const ativos = db.prepare("select count(*) n from monitorados where autorizacao_id = ? and situacao = 'ativo'").get(autorizacao.id).n
@@ -1340,7 +1349,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
             const verificadoEm = erroDjen === 'nao_consultado' ? Math.min(config.agora(), corte + 6 * 3_600_000) : config.agora()
             db.prepare(`update monitorados set verificado_em = ?, ultimo_erro = ?, ultima_novidade_em = coalesce(?, ultima_novidade_em), estado = ? where id = ?`).run(
               verificadoEm, erroDjen ? `publicacoes:${erroDjen}` : null, novos.length ? config.agora() : null,
-              // Conhecidos acumulam (até 3.000): se o DataJud devolver o processo vazio ou sem um
+              // Conhecidos acumulam (até 6.000): se o DataJud devolver o processo vazio ou sem um
               // grau numa verificação, os andamentos antigos não voltam como novidade na seguinte.
               cifrarJson(chaveCifra, { ...resumoDatajud(resultado), ...(publicacoes || anterior?.comPublicacoes ? { comPublicacoes: true } : {}), ...(publicacoes || anterior?.chavesPub === 2 ? { chavesPub: 2 } : {}),
                 chaves: chavesParaGuardar(chavesLidas, todos.map(chave), conhecidos) }, `monitorado:${l.id}:estado`), l.id)

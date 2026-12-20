@@ -859,3 +859,24 @@ test('andamentos: depois de um reinício, o que tinha falhado volta para a repet
   assert.equal(ctx.servico.obterAnalise('op1', a.id).andamentos.situacao, 'concluido')
   ctx.servico.encerrar()
 })
+
+test('acesso do titular: nota de revisão e panorama não vão com processo não confirmado fora dos andamentos; entradas malformadas', async () => {
+  const dj = datajudFalso()
+  const N = i => cnj(String(5008000 + i), '2025', '8', '19', '0001')
+  const lista = [{ numeroCnj: N(1), polo: 'Réu', situacao: 'Ativo', identificadoPor: 'cpf' }, { numeroCnj: N(2), polo: 'Réu', situacao: 'Ativo', identificadoPor: 'nome' }]
+  const judicial = { nome: 'fixo', consultar: async () => ({ dados: { completo: true, processos: lista }, custoCentavos: 0 }) }
+  // Teto de 1: só o processo achado pelo CPF ganha andamentos; o achado pelo nome fica fora deles.
+  const ctx = montar({ datajud: dj, env: { ANDAMENTOS_MAX_POR_ANALISE: '1', ANDAMENTOS_REPETICOES: '0' }, fornecedores: { judicial } })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const a = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  await ctx.servico.aguardarSegundoPlano()
+  ctx.servico.revisarAnalise('op2', a.id, { decisao: 'contestada', nota: 'O processo de JOAO TERCEIRO contra BANCO UM parece de homônimo' })
+  const acesso = ctx.servico.dadosDoTitular('admin', { cpf: CPF })
+  assert.ok(!JSON.stringify(acesso).includes('JOAO TERCEIRO'))
+  assert.equal(acesso.analises[0].revisao.notaOmitida, true)
+  assert.equal(acesso.analises[0].resumo.judicial.panorama, undefined)
+  // Objeto no lugar de texto responde erro de validação, não 500.
+  assert.throws(() => ctx.servico.decidirIdentidade('op2', a.id, { nota: 'x', decisoes: [{ numero: { toString: null }, decisao: 'titular' }] }), e => e instanceof Error && e.status !== undefined && e.status < 500)
+  const inc = ctx.servico.incluirMonitoramento('op1', aut.id, { numeros: [{ toString: null }] })
+  assert.equal(inc.recusados.length, 1)
+})
