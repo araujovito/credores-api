@@ -119,7 +119,7 @@ Fonte `judicial` com `FONTE_JUDICIAL=processos-rj` (construção própria, RJ): 
 ]
 ```
 
-Uma parte que falha não derruba as outras: sai `completo: false` e o alerta `tribunal_nao_consultado`. Certidão do TRT1 positiva gera `acao_trabalhista` (a Justiça do Trabalho não lista processos por CPF nem por nome; ver docs/ROTEIRO-PROCESSOS.md). O certificado do TRT1 vem como documento da análise.
+Uma parte que falha não derruba as outras: sai `completo: false` e o alerta `tribunal_nao_consultado`. Certidão do TRT1 positiva gera `acao_trabalhista`; a lista dos processos trabalhistas vem pelo nome quando `TRT1` está em `PROCESSOS_RJ_DJEN` (ver docs/JURIDICO.md, item 15). O certificado do TRT1 vem como documento da análise.
 
 Códigos de alerta: `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `tribunal_nao_consultado`, `acao_trabalhista`, `reu_em_cobranca`, `somente_autor`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`, `certidao_nao_emitida`, `comprovante_ausente`, `titular_falecido`, `divida_ativa_uniao`, `debito_trabalhista`, `consulta_parcial`.
 
@@ -156,7 +156,7 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 
 - `assuntos` vem do DataJud (o "porquê", na classificação do CNJ); `partes` e `publicacoes` vêm do DJEN.
 - `publicacoes`: as `PUBLICACOES_MAX_POR_PROCESSO` (padrão 5) intimações mais recentes, com o texto integral até `PUBLICACOES_MAX_CARACTERES` (padrão 6000; `cortado: true` quando passou). É o teor de despachos, decisões e sentenças **publicados**; petições e documentos dos autos não aparecem, nem processos sem publicação no DJEN (no RJ, antes de 2024/2025).
-- Vale para qualquer tribunal, inclusive a Justiça do Trabalho, porque a consulta é pelo número (Res. CNJ 121/2010, art. 4º, § 1º, II).
+- Vale para qualquer tribunal, inclusive a Justiça do Trabalho.
 - Se o DJEN falhar para um processo, ele traz `erroPublicacoes` e os andamentos do DataJud seguem normalmente.
 
 - `situacao` do bloco: `pendente`, `concluido` ou `parcial` (falha, limite do DataJud ou processos além do máximo).

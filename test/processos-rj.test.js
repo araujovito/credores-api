@@ -149,18 +149,25 @@ test('RJ: uma parte que falha não derruba as outras; todas falhando, a fonte fa
   } finally { await fechar(g.s) }
 })
 
-test('DJEN: recusa Justiça do Trabalho pelo nome (Res. CNJ 121/2010) e nome de uma palavra', async () => {
-  assert.throws(() => processosRj.criar({ env: { INFOSIMPLES_TOKEN: 'tk', PROCESSOS_RJ_DJEN: 'TJRJ,TRT1' } }), /121\/2010/)
-  assert.throws(() => processosRj.criar({ env: { INFOSIMPLES_TOKEN: 'tk', PROCESSOS_RJ_DJEN: 'TST' } }), /121\/2010/)
+test('DJEN: Justiça do Trabalho pelo nome é aceita quando configurada; configuração inválida e nome de uma palavra são recusados', async () => {
+  assert.equal(processosRj.criar({ env: { INFOSIMPLES_TOKEN: 'tk', PROCESSOS_RJ_DJEN: 'TJRJ,TRT1' } }).nome, 'processos-rj')
+  assert.throws(() => processosRj.criar({ env: { INFOSIMPLES_TOKEN: 'tk', PROCESSOS_RJ_DJEN: 'TRT 1' } }), /inválido/)
   assert.throws(() => processosRj.criar({ env: { INFOSIMPLES_TOKEN: 'tk', PROCESSOS_RJ_CPF: 'TJSP' } }), /sem serviço/)
   assert.throws(() => processosRj.criar({ env: { PROCESSOS_RJ_CPF: '', PROCESSOS_RJ_DJEN: '' } }), /nada a consultar/)
   assert.throws(() => processosRj.criar({ env: { PROCESSOS_RJ_CPF: 'TJRJ' } }), /INFOSIMPLES_TOKEN/)
   // Só DJEN: não precisa de token da Infosimples.
   assert.equal(processosRj.criar({ env: { PROCESSOS_RJ_CPF: '', PROCESSOS_RJ_DJEN: 'TJRJ' } }).nome, 'processos-rj')
 
-  const d = criarDjen({ DJEN_URL: 'http://127.0.0.1:9' })
-  await assert.rejects(d.buscarPorNome('Marina', 'TJRJ'), e => e.codigo === 'nome_insuficiente')
-  await assert.rejects(d.buscarPorNome('Marina Exemplo', 'TRT1'), /121\/2010/)
+  const TRAB = cnj('0100234', '2024', '5', '01', '0001')
+  const f = falso({ infosimples: { 'tribunal/trt1/ceat': () => [200, [{ conseguiu_emitir_certidao_negativa: false }]] }, djen: { TRT1: () => [publicacao(TRAB, 'TRT1', [['MARINA EXEMPLO', 'A'], ['EMPRESA EXEMPLO LTDA', 'P']])] } })
+  const url = await ouvir(f.s)
+  try {
+    const a = processosRj.criar({ env: { ...env(url), PROCESSOS_RJ_CPF: 'TRT1', PROCESSOS_RJ_DJEN: 'TRT1' } })
+    const r = await a.consultar({ cpf: '52998224725', nome: 'Marina Exemplo' })
+    assert.deepEqual(r.dados.processos.map(p => [p.numeroCnj, p.tribunal, p.polo, p.identificadoPor]), [[TRAB, 'TRT1', 'Autor', 'nome']], 'certidão positiva + lista pelo nome')
+    assert.deepEqual(r.dados.cobertura.map(c => `${c.tribunal}:${c.meio}`), ['TRT1:certidao', 'TRT1:nome'])
+    await assert.rejects(criarDjen({ DJEN_URL: url }).buscarPorNome('Marina', 'TJRJ'), e => e.codigo === 'nome_insuficiente')
+  } finally { await fechar(f.s) }
 })
 
 test('DJEN: pagina até o limite e marca incompleto quando sobra', async () => {

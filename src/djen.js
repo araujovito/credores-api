@@ -9,22 +9,22 @@
 // - limita 20 requisições por janela, por IP (HTTP 429: esperar 1 minuto).
 //   Não há nova tentativa automática nem uso de outros IPs para contornar.
 //
-// Resolução CNJ 121/2010, art. 4º, § 1º, II: na Justiça do Trabalho a
-// consulta pública não pode ser feita pelo nome da parte. Por isso tribunais
-// do trabalho (TRT*, TST) são recusados aqui, qualquer que seja a configuração.
+// Justiça do Trabalho: a Resolução CNJ 121/2010 (art. 4º, § 1º, II) restringe a
+// consulta pública dos tribunais do trabalho a número, advogado e OAB, para
+// evitar listas de quem processou empregador. O DJEN, porém, responde a busca
+// por nome também nos TRTs, e este módulo não a recusa: decisão dos
+// responsáveis pelo projeto em 20/12/2026 (finalidade: situação de um credor,
+// com termo do titular; não é seleção de pessoal). Só entra na busca o
+// tribunal listado na configuração. Ver docs/JURIDICO.md, item 15.
 const { exigirUrlSegura, requisitar, lerJson } = require('./fornecedores/http')
 const { ErroFonte } = require('./fornecedores/contrato')
 const { chaveNome } = require('./cpf')
 
 const POLOS = { A: 'Autor', P: 'Réu' }
-const TRABALHISTA = /^(TRT\d+|TST)$/
 const texto = (v, max = 300) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined)
 
 function exigirTribunaisPermitidos(lista) {
-  for (const t of lista) {
-    if (!/^[A-Z0-9-]{2,10}$/.test(t)) throw new Error(`Tribunal inválido para o DJEN: ${t}`)
-    if (TRABALHISTA.test(t)) throw new Error(`O DJEN não pode ser consultado pelo nome da parte em ${t} (Resolução CNJ 121/2010, art. 4º, § 1º, II).`)
-  }
+  for (const t of lista) if (!/^[A-Z0-9-]{2,10}$/.test(t)) throw new Error(`Tribunal inválido para o DJEN: ${t}`)
   return lista
 }
 

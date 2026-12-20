@@ -6,6 +6,7 @@
 //     TJRJ  tribunal/tjrj/processo-eproc   lista de processos no eproc
 //     TRF2  tribunal/trf2/processo-eproc   lista de processos no eproc (Justiça Federal RJ/ES)
 //     TRT1  tribunal/trt1/ceat             só a certidão: "tem ou não tem ação"; não traz a lista
+//                                          (para a lista, inclua TRT1 na busca pelo nome)
 //
 //   Pelo nome (DJEN, gratuito; desligado por padrão):
 //     TJRJ e TRE-RJ                        processos com publicação no diário, inclusive
@@ -14,7 +15,7 @@
 //   FONTE_JUDICIAL=processos-rj
 //   INFOSIMPLES_TOKEN=...
 //   PROCESSOS_RJ_CPF=TJRJ,TRF2,TRT1           (padrão: os três)
-//   PROCESSOS_RJ_DJEN=TJRJ,TRE-RJ             (padrão: vazio = DJEN desligado; TRT/TST recusados)
+//   PROCESSOS_RJ_DJEN=TJRJ,TRE-RJ             (padrão: vazio = DJEN desligado; aceita TRT1)
 //   TEMPO_LIMITE_MS_JUDICIAL=90000            (recomendado: a Infosimples leva de 15 a 40 s)
 //
 // Uma parte que falha não derruba as outras: ela aparece em "cobertura" com o
