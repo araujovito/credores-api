@@ -44,7 +44,8 @@ function processoHtml(p, extra = {}) {
          ${extra.situacao ? selo(SITUACAO[extra.situacao] ?? ['neutro', extra.situacao]) : selo(['neutro', 'Situação ainda não consultada'])}
          ${p.naoDeclarado ? selo(['aviso', 'Não declarado pelo titular']) : ''}</p>
       <table>${linhas.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join('')}</table>
-      ${publicacoes ? `<h4>Decisões e despachos publicados (${extra.totalPublicacoes ?? (extra.publicacoes ?? []).length} no diário; os mais recentes abaixo)</h4>${publicacoes}` : ''}
+      ${extra.erroPublicacoes ? `<p class="meta">Publicações e conferência de identidade não obtidas (${esc(extra.erroPublicacoes)}): repetir a busca de andamentos.</p>` : ''}
+      ${publicacoes ? `<h4>Decisões e despachos publicados (${extra.totalPublicacoes ?? (extra.publicacoes ?? []).length}${extra.publicacoesParciais ? ' ou mais' : ''} no diário; os mais recentes abaixo)</h4>${publicacoes}` : ''}
     </article>`
 }
 
@@ -80,6 +81,9 @@ ${a.situacao !== 'concluida' ? `<p>${selo(['erro', `Análise não concluída (${
 <h2>O que pede atenção (${(a.alertas ?? []).length})</h2>
 ${(a.alertas ?? []).length ? `<ul class="alertas">${a.alertas.map(x => `<li><strong>${esc(FONTES[x.fonte] ?? x.fonte)}:</strong> ${esc(x.mensagem)}</li>`).join('')}</ul>` : '<p>Nenhum alerta.</p>'}
 ${a.revisao?.nota ? `<p><strong>Nota da revisão:</strong> ${esc(a.revisao.nota)}</p>` : ''}
+
+${(a.decisoesIdentidade ?? []).length ? `<h2>Decisões de identidade</h2><ul class="alertas">${a.decisoesIdentidade.map(d => `<li>${data(d.em)} — ${esc(d.por)}: ${d.itens.map(i => esc({ titular: 'confirmou', homonimo: 'descartou como homônimo', pendente: 'desfez a confirmação de', descarte_desfeito: 'desfez um descarte' }[i.decisao] ?? i.decisao) + (i.numero ? ` ${esc(i.numero)}` : '')).join('; ')}. <em>${esc(d.nota)}</em></li>`).join('')}</ul>` : ''}
+${a.revisaoAnterior ? `<p class="meta">A revisão anterior (${esc(a.revisaoAnterior.situacao)}, por ${esc(a.revisaoAnterior.por)} em ${data(a.revisaoAnterior.em)}) foi reaberta por uma decisão de identidade posterior.</p>` : ''}
 
 <h2>Fontes consultadas</h2>
 <table>${fontes}</table>

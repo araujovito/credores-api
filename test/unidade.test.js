@@ -130,6 +130,8 @@ test('relatório: texto de terceiros sai escapado; processos, identidade e publi
     id: 'a1', titular: { nome: 'Marina <b>Exemplo</b>', cpfMascarado: '***.982.247-**' }, situacao: 'concluida', executadaPor: 'op1',
     criadaEm: '2026-12-20T10:00:00.000Z', concluidaEm: '2026-12-20T10:00:05.000Z', expiraEm: '2027-01-19T10:00:00.000Z',
     revisao: { situacao: 'pendente' }, alertas: [{ fonte: 'judicial', codigo: 'x', mensagem: 'Conferir <img src=x onerror=alert(1)>' }],
+    decisoesIdentidade: [{ em: '2026-12-20T11:00:00.000Z', por: 'op2', nota: 'Não é <i>ele</i>', itens: [{ decisao: 'homonimo', conclusaoAnterior: 'sem_sinal' }, { decisao: 'titular', numero: N }] }],
+    revisaoAnterior: { situacao: 'conferida', por: 'op2', em: '2026-12-20T10:30:00.000Z', nota: 'ok' },
     fontes: { judicial: { situacao: 'ok' }, criminal: { situacao: 'falha', erro: 'tempo_esgotado' } },
     resumo: { judicial: { completo: false, quantidade: 1, autor: [], outros: [], reu: [{ numeroCnj: N, tribunal: 'TJRJ', polo: 'Réu', classe: 'Execução', identificadoPor: 'nome', revisarIdentidade: true }],
       cobertura: [{ tribunal: 'TJRJ', meio: 'nome', situacao: 'ok', quantidade: 1 }, { tribunal: 'TRT1', meio: 'certidao', situacao: 'ok', certidao: { consta: false } }] } },
@@ -137,8 +139,8 @@ test('relatório: texto de terceiros sai escapado; processos, identidade e publi
       partes: [{ nome: 'BANCO "X" S.A.', polo: 'Autor' }], identidade: { conclusao: 'homonimo_provavel', sinais: ['outro_cpf_junto_ao_nome'] },
       totalPublicacoes: 3, publicacoes: [{ data: '2026-12-01', documento: 'Sentença', texto: 'JULGO </pre><script>alert(1)</script> PROCEDENTE', cortado: true }] } } },
   })
-  assert.ok(!/<script|<img|<b>Exemplo/.test(html), 'nada de terceiros vira marcação')
-  for (const trecho of [N, 'Provável homônimo', 'CPF de outra pessoa junto do nome', 'Ativo', '01/03/2025', 'BANCO &quot;X&quot; S.A.', 'JULGO &lt;/pre&gt;', 'texto cortado', 'certidão negativa', 'Falhou: tempo_esgotado', 'A lista pode estar incompleta']) {
+  assert.ok(!/<script|<img|<b>Exemplo|<i>ele/.test(html), 'nada de terceiros vira marcação')
+  for (const trecho of [N, 'Provável homônimo', 'CPF de outra pessoa junto do nome', 'Ativo', '01/03/2025', 'BANCO &quot;X&quot; S.A.', 'JULGO &lt;/pre&gt;', 'texto cortado', 'certidão negativa', 'Falhou: tempo_esgotado', 'A lista pode estar incompleta', 'descartou como homônimo; confirmou ' + N, 'foi reaberta']) {
     assert.ok(html.includes(trecho), `faltou: ${trecho}`)
   }
   // Análise sem fonte judicial e sem resultado não quebra.
