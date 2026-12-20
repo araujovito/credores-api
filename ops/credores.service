@@ -1,0 +1,28 @@
+# Serviço de usuário (systemd): mantém a API no ar e a reinicia se cair.
+#
+#   mkdir -p ~/.config/systemd/user
+#   cp ops/credores.service ops/credores-backup.service ops/credores-backup.timer ~/.config/systemd/user/
+#   # ajuste WorkingDirectory e ExecStart se o projeto ou o node estiverem em outro lugar
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now credores.service credores-backup.timer
+#   loginctl enable-linger "$USER"     # opcional: continua no ar sem sessão aberta (pede senha de administrador)
+#
+#   systemctl --user status credores   |   journalctl --user -u credores -f
+[Unit]
+Description=Credores API (analise de credores com autorizacao do titular)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/Documents/credores-local
+ExecStart=/usr/bin/env node src/index.js
+Restart=on-failure
+RestartSec=5
+# O serviço só precisa da própria pasta de dados.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=%h/Documents/credores-local/dados
+UMask=0077
+
+[Install]
+WantedBy=default.target

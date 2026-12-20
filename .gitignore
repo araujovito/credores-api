@@ -5,3 +5,4 @@ dados/
 *.db-shm
 precos.json
 node_modules/
+backups/
