@@ -82,7 +82,49 @@ function criarDjen(env = {}) {
     return { completo, processos: [...processos.values()] }
   }
 
-  return { nome: 'djen', buscarPorNome }
+  // Publicações de UM processo, pelo número: partes (quem processa quem) e o
+  // texto das intimações mais recentes (despachos, decisões, sentenças). Pelo
+  // número a consulta vale também para a Justiça do Trabalho (Res. CNJ
+  // 121/2010, art. 4º, § 1º, II: número, advogado ou OAB). Só existe o que foi
+  // publicado no diário; petições e documentos não aparecem aqui.
+  async function publicacoesDoProcesso(digitos, { signal, maximo = 5, maxCaracteres = 6000 } = {}) {
+    if (!/^\d{20}$/.test(digitos)) throw new ErroFonte('numero_invalido')
+    const url = new URL('/api/v1/comunicacao', base)
+    url.searchParams.set('numeroProcesso', digitos)
+    url.searchParams.set('itensPorPagina', '100')
+    const j = await lerJson(await requisitar(url, { cabecalhos: { 'user-agent': 'credores-api/1.0' }, signal }))
+    if (!Array.isArray(j?.items)) throw new ErroFonte('resposta_invalida')
+    // A busca pode trazer parecidos: ficam só as do número exato e não canceladas.
+    const itens = j.items.filter(i => i && typeof i === 'object' && String(i.numero_processo ?? '').replace(/\D/g, '') === digitos && i.ativo !== false)
+      .sort((a, b) => String(b.data_disponibilizacao || '').localeCompare(String(a.data_disponibilizacao || '')))
+    const partes = new Map()
+    for (const i of itens) {
+      for (const d of Array.isArray(i.destinatarios) ? i.destinatarios : []) {
+        const nome = texto(d?.nome, 200)
+        if (nome && !partes.has(chaveNome(nome) + d.polo)) partes.set(chaveNome(nome) + d.polo, { nome, polo: POLOS[d.polo] || 'Não identificado' })
+      }
+    }
+    const limpar = t => String(t ?? '').replace(/<(br|\/p|\/div|\/tr|\/li)\s*\/?>/gi, '\n').replace(/<[^>]*>/g, ' ')
+      .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+      .replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim()
+    return {
+      total: itens.length,
+      partes: [...partes.values()].slice(0, 30),
+      publicacoes: itens.slice(0, maximo).map(i => {
+        const t = limpar(i.texto)
+        return {
+          data: texto(i.data_disponibilizacao, 10) ?? null,
+          tipo: texto(i.tipoComunicacao, 60) ?? null,
+          documento: texto(i.tipoDocumento, 60) ?? null,
+          orgao: texto(i.nomeOrgao, 200) ?? null,
+          texto: t.slice(0, maxCaracteres),
+          ...(t.length > maxCaracteres ? { cortado: true } : {}),
+        }
+      }),
+    }
+  }
+
+  return { nome: 'djen', buscarPorNome, publicacoesDoProcesso }
 }
 
 module.exports = { criarDjen, exigirTribunaisPermitidos }

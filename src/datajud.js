@@ -134,6 +134,7 @@ function resumirProcesso(resultado) {
     situacao: situacaoEstimada(registros),
     ...(principal ? {
       classe: principal.classe?.nome ?? null,
+      assuntos: [...new Set(registros.flatMap(r => (r.assuntos || []).map(a => a.nome)))].slice(0, 10),
       orgaoJulgador: principal.orgaoJulgador?.nome ?? null,
       sistema: principal.sistema,
       ajuizadoEm: registros.map(r => r.dataAjuizamento).filter(Boolean).sort()[0] ?? null,

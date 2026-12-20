@@ -54,6 +54,7 @@ function carregarConfig(env = process.env) {
   const modo = env.MODO || 'producao'
   if (!['producao', 'demonstracao'].includes(modo)) throw new ErroConfig('MODO deve ser producao ou demonstracao')
   if (!['ativado', 'desativado', undefined, ''].includes(env.MONITORAMENTO)) throw new ErroConfig('MONITORAMENTO deve ser ativado ou desativado')
+  if (!['ativado', 'desativado', undefined, ''].includes(env.PUBLICACOES_DJEN)) throw new ErroConfig('PUBLICACOES_DJEN deve ser ativado ou desativado')
   return {
     modo,
     host: env.HOST || '127.0.0.1',
@@ -81,6 +82,13 @@ function carregarConfig(env = process.env) {
     },
     // Depois da análise, o DataJud completa até este número de processos com
     // situação e último andamento, em segundo plano (0 desliga).
+    // Junto com os andamentos, guardar as partes e o texto das últimas intimações
+    // publicadas no DJEN de cada processo da análise (desligado por padrão: é mais dado guardado).
+    publicacoes: {
+      ativo: (env.PUBLICACOES_DJEN || 'desativado') === 'ativado',
+      maxPorProcesso: inteiro(env, 'PUBLICACOES_MAX_POR_PROCESSO', 5, 1, 20),
+      maxCaracteres: inteiro(env, 'PUBLICACOES_MAX_CARACTERES', 6000, 500, 50000),
+    },
     andamentosMaxPorAnalise: inteiro(env, 'ANDAMENTOS_MAX_POR_ANALISE', 10, 0, 50),
     maxAnalisesPorAutorizacaoDia: inteiro(env, 'MAX_ANALISES_POR_AUTORIZACAO_DIA', 10, 1, 1000),
     retencaoAnaliseDias: inteiro(env, 'RETENCAO_ANALISE_DIAS', 30, 1, 3650),

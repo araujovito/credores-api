@@ -111,6 +111,8 @@ Depois da análise, acompanhar processos e novas publicações de titulares com 
 
 ### Fase 5 — Autos (esforço a definir) — *depende do jurídico*
 
+**Feito em 20/12/2026, parcial e sem depender de credencial:** `PUBLICACOES_DJEN=ativado` guarda as partes e o texto das últimas intimações publicadas de cada processo (despachos, decisões, sentenças), pelo número, inclusive do TRT1 quando o número é conhecido. Conferido com dado real: mostrou acordo homologado, execução extinta e pedido julgado improcedente em três processos. Não substitui os autos: petições, provas e documentos continuam dependendo das opções abaixo.
+
 Opções, da menos para a mais arriscada juridicamente:
 
 1. **Peças fornecidas pelo titular** (parte cadastrada acessa tudo, art. 3º): campo no fluxo para anexar documentos que ele mesmo baixa. Sem integração.

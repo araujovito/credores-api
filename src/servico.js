@@ -7,6 +7,7 @@ const { transacao } = require('./banco')
 const { validarResposta, ErroFonte } = require('./fornecedores/contrato')
 const { consolidar } = require('./consolidar')
 const { criarDatajud, analisarNumeroCnj, resumirProcesso } = require('./datajud')
+const { criarDjen } = require('./djen')
 
 class ErroServico extends Error {
   constructor(status, codigo, mensagem) { super(mensagem); this.status = status; this.codigo = codigo }
@@ -27,7 +28,7 @@ const textoObrigatorio = (v, campo, max = 300) => {
   return v.trim()
 }
 
-function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.env) }) {
+function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.env), djen = config.publicacoes?.ativo ? criarDjen(config.env) : null }) {
   const { chaveCifra, chaveHmac } = config
   const fuso = config.env.FUSO || 'America/Sao_Paulo'
   const hoje = () => new Intl.DateTimeFormat('sv-SE', { timeZone: fuso }).format(config.agora())
@@ -363,7 +364,27 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     }
     gravarAndamentos(id, fechar(jaFeitos, 'pendente'))
     const feitos = { ...jaFeitos }
+    const publicacoes = {}
     const tarefa = emSegundoPlano(async () => {
+      // Partes e texto das últimas intimações (DJEN, pelo número): rápido, vem antes do DataJud.
+      // Falha aqui não impede os andamentos; o limite do DJEN (429) encerra só esta parte.
+      if (djen && config.publicacoes?.ativo) {
+        for (const cnj of alvo) {
+          if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) break
+          const inicio = Date.now()
+          let erro = null
+          try {
+            const p = await djen.publicacoesDoProcesso(cnj.digitos, { signal: AbortSignal.timeout(30000), maximo: config.publicacoes.maxPorProcesso, maxCaracteres: config.publicacoes.maxCaracteres })
+            publicacoes[cnj.formatado] = { partes: p.partes, totalPublicacoes: p.total, publicacoes: p.publicacoes }
+          } catch (e) {
+            erro = e instanceof ErroFonte ? e.codigo : 'erro_fornecedor'
+            publicacoes[cnj.formatado] = { erroPublicacoes: erro }
+          }
+          db.prepare('insert into chamadas_fornecedor (em, fonte, fornecedor, situacao, codigo_erro, duracao_ms, custo_centavos) values (?, ?, ?, ?, ?, ?, ?)')
+            .run(config.agora(), 'publicacoes', 'djen', erro ? 'falha' : 'ok', erro, Date.now() - inicio, 0)
+          if (erro === 'limite_fornecedor') break
+        }
+      }
       for (const cnj of alvo) {
         // Eliminada ou autorização revogada/vencida no meio do caminho: parar de consultar.
         if (!db.prepare('select 1 from analises where id = ?').get(id)) return
@@ -371,7 +392,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
         const { resultado, erro } = await chamarDatajud(cnj, 'andamentos')
         // A consulta leva até minutos: se a autorização caiu nesse intervalo, o resultado é descartado.
         if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) break
-        feitos[cnj.formatado] = erro ? { situacao: 'falha', erro } : resumirProcesso(resultado)
+        feitos[cnj.formatado] = { ...(erro ? { situacao: 'falha', erro } : resumirProcesso(resultado)), ...(publicacoes[cnj.formatado] ?? {}) }
         if (erro === 'limite_fornecedor') break
       }
       gravarAndamentos(id, fechar(feitos))

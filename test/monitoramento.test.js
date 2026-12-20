@@ -258,3 +258,38 @@ test('situação estimada: baixa no 2º grau não encerra; sem grau de origem fi
   assert.equal(situacaoEstimada([reg('G2', 22)]), 'indefinida')
   assert.equal(situacaoEstimada([reg('JE', 893, 246)]), 'ativo')
 })
+
+test('publicações na análise: ligadas por configuração, entram junto dos andamentos; falha do DJEN não impede o DataJud', async () => {
+  const dj = datajudFalso()
+  dj.movimentos.set(POR_CPF, [mov('2025-01-10T10:00:00.000Z', 'Distribuição')])
+  const chamadas = []
+  const djen = { publicacoesDoProcesso: async (digitos, opcoes) => {
+    chamadas.push([digitos, opcoes.maximo])
+    if (digitos === POR_NOME.replace(/\D/g, '')) throw new ErroFonte('limite_fornecedor')
+    return { total: 7, partes: [{ nome: 'MARINA EXEMPLO', polo: 'Réu' }, { nome: 'BANCO EXEMPLO S A', polo: 'Autor' }], publicacoes: [{ data: '2026-12-01', tipo: 'Intimação', documento: 'Sentença', orgao: '1ª Vara', texto: 'JULGO PROCEDENTE' }] }
+  } }
+  const ctx = montar({ datajud: dj, djen, env: { PUBLICACOES_DJEN: 'ativado', PUBLICACOES_MAX_POR_PROCESSO: '3' }, fornecedores: { judicial: judicialFixo } })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const a = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  await ctx.servico.aguardarSegundoPlano()
+  const p = ctx.servico.obterAnalise('op1', a.id).andamentos.processos
+  assert.equal(p[POR_CPF].situacao, 'ativo')
+  assert.deepEqual(p[POR_CPF].partes.map(x => `${x.polo}: ${x.nome}`), ['Réu: MARINA EXEMPLO', 'Autor: BANCO EXEMPLO S A'])
+  assert.equal(p[POR_CPF].publicacoes[0].texto, 'JULGO PROCEDENTE')
+  assert.equal(p[POR_CPF].totalPublicacoes, 7)
+  assert.equal(p[POR_NOME].erroPublicacoes, 'limite_fornecedor')
+  assert.equal(p[POR_NOME].situacao, 'nao_encontrado', 'o DataJud foi consultado mesmo com o DJEN falhando')
+  assert.deepEqual(chamadas[0], [POR_CPF.replace(/\D/g, ''), 3])
+  // Texto fica cifrado e some com a eliminação.
+  assert.equal(ctx.db.prepare("select count(*) n from chamadas_fornecedor where fonte = 'publicacoes'").get().n, 2)
+  ctx.servico.eliminarTitular('admin', { cpf: CPF })
+  assert.equal(ctx.db.prepare('select count(*) n from analises').get().n, 0)
+
+  // Desligado (padrão): o DJEN não é chamado.
+  const outras = []
+  const semPub = montar({ datajud: dj, djen: { publicacoesDoProcesso: async d => { outras.push(d); return { total: 0, partes: [], publicacoes: [] } } }, fornecedores: { judicial: judicialFixo } })
+  const aut2 = semPub.servico.registrarAutorizacao('op1', autorizacaoValida())
+  await semPub.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut2.id, fontes: ['judicial'] })
+  await semPub.servico.aguardarSegundoPlano()
+  assert.equal(outras.length, 0)
+})

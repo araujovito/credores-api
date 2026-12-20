@@ -238,3 +238,37 @@ test('respostas fora do formato: 200 sem lista é falha cobrada (não "nada cons
     assert.equal(r.dados.processos.length, 1)
   } finally { await fechar(f.s) }
 })
+
+test('publicações do processo: pelo número (inclusive TRT), partes, texto limpo e cortado, canceladas de fora', async () => {
+  const TRT = cnj('0100234', '2024', '5', '01', '0001')
+  const item = (numero, extra = {}) => ({ ...publicacao(numero, 'TRT1', [['MARINA EXEMPLO', 'A'], ['EMPRESA EXEMPLO LTDA', 'P']], '2026-11-10'),
+    tipoComunicacao: 'Intimação', tipoDocumento: 'Sentença', texto: '<p>SENTEN&Ccedil;A</p><br>JULGO <b>PROCEDENTE</b> o pedido &amp; condeno a r&#233; ' + 'x'.repeat(700), ativo: true, ...extra })
+  const pedidos = []
+  const s = http.createServer((req, res) => {
+    const q = Object.fromEntries(new URL(req.url, 'http://x').searchParams)
+    pedidos.push(q)
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify({ count: 4, items: [
+      item(TRT, { data_disponibilizacao: '2026-10-01', tipoDocumento: 'Despacho', texto: 'Cite-se.' }),
+      item(TRT),
+      item(TRT, { ativo: false, texto: 'cancelada' }),
+      item(cnj('0100235', '2024', '5', '01', '0001'), { texto: 'outro processo' }),
+      null,
+    ] }))
+  })
+  const url = await ouvir(s)
+  try {
+    const d = criarDjen({ DJEN_URL: url })
+    const r = await d.publicacoesDoProcesso(digitos(TRT), { maximo: 5, maxCaracteres: 500 })
+    assert.deepEqual(pedidos[0], { numeroProcesso: digitos(TRT), itensPorPagina: '100' }, 'consulta só pelo número, sem nome')
+    assert.equal(r.total, 2)
+    assert.deepEqual(r.partes, [{ nome: 'MARINA EXEMPLO', polo: 'Autor' }, { nome: 'EMPRESA EXEMPLO LTDA', polo: 'Réu' }])
+    assert.deepEqual(r.publicacoes.map(p => `${p.data} ${p.documento}`), ['2026-11-10 Sentença', '2026-10-01 Despacho'], 'mais recente primeiro')
+    assert.ok(r.publicacoes[0].texto.includes('JULGO PROCEDENTE o pedido & condeno a ré'), 'marcação removida')
+    assert.equal(r.publicacoes[0].texto.length, 500)
+    assert.equal(r.publicacoes[0].cortado, true)
+    assert.equal(r.publicacoes[1].texto, 'Cite-se.')
+    assert.ok(!JSON.stringify(r).includes('cancelada') && !JSON.stringify(r).includes('outro processo'))
+    await assert.rejects(d.publicacoesDoProcesso('123'), e => e.codigo === 'numero_invalido')
+  } finally { await fechar(s) }
+})

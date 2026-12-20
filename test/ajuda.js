@@ -10,7 +10,7 @@ const CHAVE_API = 'chave-de-teste'
 const CPF = '529.982.247-25'
 const CPF_OUTRO = '111.444.777-35'
 
-function montar({ env = {}, banco = ':memory:', fornecedores, datajud } = {}) {
+function montar({ env = {}, banco = ':memory:', fornecedores, datajud, djen } = {}) {
   const config = carregarConfig({
     MODO: 'demonstracao',
     CHAVE_CIFRA: crypto.randomBytes(32).toString('base64'),
@@ -23,7 +23,7 @@ function montar({ env = {}, banco = ':memory:', fornecedores, datajud } = {}) {
   let deslocamento = 0
   config.agora = () => Date.now() + deslocamento
   const db = abrirBanco(config.banco)
-  const servico = criarServico({ db, config, fornecedores: fornecedores ?? carregarFornecedores(config), ...(datajud !== undefined ? { datajud } : {}) })
+  const servico = criarServico({ db, config, fornecedores: fornecedores ?? carregarFornecedores(config), ...(datajud !== undefined ? { datajud } : {}), ...(djen !== undefined ? { djen } : {}) })
   return { config, db, servico, avancarDias: d => { deslocamento += d * 86_400_000 } }
 }
 

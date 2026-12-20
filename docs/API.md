@@ -143,6 +143,22 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 }
 ```
 
+**Quem processa quem, por quê e o que foi decidido.** Com `PUBLICACOES_DJEN=ativado`, cada processo ganha também, do Diário de Justiça Eletrônico Nacional (consulta pelo número, gratuita):
+
+```json
+"assuntos": ["Indenização por Dano Moral"],
+"partes": [{ "nome": "…", "polo": "Autor" }, { "nome": "BANCO … S.A.", "polo": "Réu" }],
+"totalPublicacoes": 4,
+"publicacoes": [
+  { "data": "2026-02-09", "tipo": "Intimação", "documento": "Sentença", "orgao": "1º Juizado Especial Cível …", "texto": "… JULGO EXTINTA A PRESENTE EXECUÇÃO …" }
+]
+```
+
+- `assuntos` vem do DataJud (o "porquê", na classificação do CNJ); `partes` e `publicacoes` vêm do DJEN.
+- `publicacoes`: as `PUBLICACOES_MAX_POR_PROCESSO` (padrão 5) intimações mais recentes, com o texto integral até `PUBLICACOES_MAX_CARACTERES` (padrão 6000; `cortado: true` quando passou). É o teor de despachos, decisões e sentenças **publicados**; petições e documentos dos autos não aparecem, nem processos sem publicação no DJEN (no RJ, antes de 2024/2025).
+- Vale para qualquer tribunal, inclusive a Justiça do Trabalho, porque a consulta é pelo número (Res. CNJ 121/2010, art. 4º, § 1º, II).
+- Se o DJEN falhar para um processo, ele traz `erroPublicacoes` e os andamentos do DataJud seguem normalmente.
+
 - `situacao` do bloco: `pendente`, `concluido` ou `parcial` (falha, limite do DataJud ou processos além do máximo).
 - `situacao` de cada processo: `ativo`, `encerrado`, `indefinida` (só há registro de 2º grau), `nao_encontrado` ou `falha`. É **estimada** pelos andamentos (baixa ou arquivamento definitivo no grau de origem, sem desarquivamento depois): orienta a leitura, não substitui certidão.
 - `situacao` `interrompido`: o serviço reiniciou no meio da busca; basta repetir.
