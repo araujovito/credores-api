@@ -291,7 +291,7 @@ Acompanha os andamentos (DataJud) de processos do titular **enquanto a autoriza�
 
 **Verificar** — `POST /v1/monitoramento/verificacao` (corpo opcional `{ "limite": 20 }`)
 
-Consulta no DataJud, um de cada vez, os processos ativos que não foram verificados nas últimas `MONITORAMENTO_INTERVALO_HORAS` (padrão 168 = semanal). A primeira verificação de cada processo é a linha de base; a partir da segunda, todo andamento que ainda não era conhecido vira uma **novidade**, em qualquer grau e com qualquer data (tribunais lançam andamentos retroativos). Se a autorização venceu, foi revogada ou perdeu o escopo `judicial`, o processo é encerrado sem consulta. Um 429 do DataJud interrompe o ciclo (`interrompidaPorLimite: true`); o resto fica para o próximo.
+Consulta no DataJud, um de cada vez, os processos ativos que não foram verificados nas últimas `MONITORAMENTO_INTERVALO_HORAS` (padrão 168 = semanal). A primeira verificação de cada processo é a linha de base; a partir da segunda, todo andamento que ainda não era conhecido vira uma **novidade**, em qualquer grau e com qualquer data (tribunais lançam andamentos retroativos). Com `PUBLICACOES_DJEN=ativado`, cada verificação lê também o diário: uma publicação nova entra nas novidades como `{ "tipo": "publicacao", "data", "nome": "Sentença", "orgao", "texto" }`, em geral dias antes de o andamento aparecer no DataJud; se o DJEN falhar, a verificação segue só com o DataJud. Se a autorização venceu, foi revogada ou perdeu o escopo `judicial`, o processo é encerrado sem consulta. Um 429 do DataJud interrompe o ciclo (`interrompidaPorLimite: true`); o resto fica para o próximo.
 
 ```json
 { "verificados": 18, "comNovidade": 2, "falhas": 0, "encerrados": 1, "interrompidaPorLimite": false, "pendentes": 0 }

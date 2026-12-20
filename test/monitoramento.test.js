@@ -496,3 +496,36 @@ test('identidade (revisão da rodada 1): confirmado não se descarta, descarte v
   ctx.servico.eliminarTitular('admin', { cpf: CPF })
   assert.equal(ctx.db.prepare('select count(*) n from homonimos_descartados').get().n, 0)
 })
+
+test('monitoramento: publicação nova no diário vira novidade com o texto; falha do DJEN não derruba a verificação', async () => {
+  const dj = datajudFalso()
+  dj.movimentos.set(POR_CPF, [mov('2025-01-10T10:00:00.000Z', 'Distribuição')])
+  let pubs = [{ data: '2026-11-01', documento: 'Despacho', orgao: '1ª Vara', texto: 'Cite-se.' }]
+  let falha = null
+  const djen = { publicacoesDoProcesso: async () => { if (falha) throw new ErroFonte(falha); return { total: pubs.length, partes: [], advogados: [], publicacoes: pubs } } }
+  const ctx = montar({ datajud: dj, djen, env: { PUBLICACOES_DJEN: 'ativado' }, fornecedores: {} })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const [m] = ctx.servico.incluirMonitoramento('op1', aut.id, { numeros: [POR_CPF] }).incluidos
+  let v = await ctx.servico.verificarMonitoramento('sistema')
+  assert.equal(v.comNovidade, 0, 'primeira verificação: linha de base, também das publicações')
+  pubs = [{ data: '2026-12-15', documento: 'Sentença', orgao: '1ª Vara', texto: 'JULGO PROCEDENTE o pedido.' }, ...pubs]
+  ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
+  assert.equal(v.comNovidade, 1)
+  const novidade = ctx.servico.obterMonitorado('op1', m.id).novidades[0]
+  assert.equal(novidade.novos, 1)
+  assert.deepEqual(novidade.movimentos[0], { tipo: 'publicacao', data: '2026-12-15', nome: 'Sentença', orgao: '1ª Vara', texto: 'JULGO PROCEDENTE o pedido.' })
+  // DJEN fora do ar: a verificação segue pelo DataJud e nada vira novidade falsa quando ele volta.
+  falha = 'http_503'
+  ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
+  assert.deepEqual([v.verificados, v.falhas, v.comNovidade], [1, 0, 0])
+  falha = null
+  ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
+  assert.equal(v.comNovidade, 0)
+  // Acompanhamento que já existia antes de as publicações serem ligadas: a primeira leitura é só linha de base.
+  const estado = ctx.db.prepare('select estado from monitorados where id = ?').get(m.id).estado
+  const { decifrarJson, cifrarJson } = require('../src/cripto')
+  const { comPublicacoes, ...antigo } = decifrarJson(ctx.config.chaveCifra, estado, `monitorado:${m.id}:estado`)
+  ctx.db.prepare('update monitorados set estado = ? where id = ?').run(cifrarJson(ctx.config.chaveCifra, { ...antigo, chaves: antigo.chaves.filter(k => !k.startsWith('pub|')) }, `monitorado:${m.id}:estado`), m.id)
+  ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
+  assert.equal(v.comNovidade, 0)
+})

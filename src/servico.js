@@ -1012,8 +1012,25 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
           const conhecidos = new Set(anterior?.chaves ?? [])
           // Primeira verificação (ou estado gravado por versão sem a lista de
           // andamentos conhecidos) só registra a linha de base.
-          const novos = anterior === null || !Array.isArray(anterior.chaves) ? []
+          const novosAndamentos = anterior === null || !Array.isArray(anterior.chaves) ? []
             : todos.filter(m => !conhecidos.has(chave(m))).sort((a, b) => (b.data || '').localeCompare(a.data || '')).slice(0, 100)
+          // Publicações do diário (com PUBLICACOES_DJEN): chegam antes do DataJud e trazem o
+          // texto da decisão. Falha do DJEN não derruba a verificação; fica para a próxima.
+          let publicacoes = null
+          if (djen && config.publicacoes.ativo) {
+            const inicio = Date.now()
+            let erroDjen = null
+            try {
+              const p = await djen.publicacoesDoProcesso(cnj.digitos, { signal: AbortSignal.timeout(30000), maximo: config.publicacoes.maxPorProcesso, maxCaracteres: config.publicacoes.maxCaracteres, cpf: autorizacao._dados.cpf, nomes: [autorizacao._dados.nome] })
+              publicacoes = p.publicacoes.map(x => ({ tipo: 'publicacao', data: x.data, nome: x.documento ?? x.tipo ?? 'Publicação', orgao: x.orgao, texto: x.texto, ...(x.cortado ? { cortado: true } : {}) }))
+            } catch (e) { erroDjen = e instanceof ErroFonte ? e.codigo : 'erro_fornecedor' }
+            db.prepare('insert into chamadas_fornecedor (em, fonte, fornecedor, situacao, codigo_erro, duracao_ms, custo_centavos) values (?, ?, ?, ?, ?, ?, ?)')
+              .run(config.agora(), 'monitoramento', 'djen', erroDjen ? 'falha' : 'ok', erroDjen, Date.now() - inicio, 0)
+          }
+          const chavePub = x => `pub|${sha256(`${x.data}|${x.nome}|${x.texto}`).toString('hex').slice(0, 24)}`
+          // Linha de base das publicações na primeira vez em que são lidas (inclusive em acompanhamento antigo).
+          const novasPublicacoes = publicacoes && anterior?.comPublicacoes ? publicacoes.filter(x => !conhecidos.has(chavePub(x))) : []
+          const novos = [...novasPublicacoes, ...novosAndamentos]
           const gravou = transacao(db, () => {
             // A consulta leva até minutos: se nesse meio-tempo o acompanhamento foi
             // encerrado, a autorização revogada ou o titular eliminado, nada é gravado.
@@ -1028,7 +1045,8 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
               config.agora(), novos.length ? config.agora() : null,
               // Conhecidos acumulam (até 3.000): se o DataJud devolver o processo vazio ou sem um
               // grau numa verificação, os andamentos antigos não voltam como novidade na seguinte.
-              cifrarJson(chaveCifra, { ...resumoDatajud(resultado), chaves: [...new Set([...todos.map(chave), ...conhecidos])].slice(0, 3000) }, `monitorado:${l.id}:estado`), l.id)
+              cifrarJson(chaveCifra, { ...resumoDatajud(resultado), ...(publicacoes || anterior?.comPublicacoes ? { comPublicacoes: true } : {}),
+                chaves: [...new Set([...(publicacoes ?? []).map(chavePub), ...todos.map(chave), ...conhecidos])].slice(0, 3000) }, `monitorado:${l.id}:estado`), l.id)
             return true
           })
           if (!gravou) continue
