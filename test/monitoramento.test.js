@@ -736,3 +736,25 @@ test('aviso ao sistema de origem: novidade do monitoramento dispara um POST assi
     assert.equal(ctx.db.prepare("select codigo_erro e from chamadas_fornecedor where fonte = 'aviso' order by id desc limit 1").get().e, 'http_500')
   } finally { await new Promise(ok => destino.close(ok)) }
 })
+
+test('andamentos: o que falhou é tentado de novo sozinho, um número limitado de vezes', async () => {
+  const dj = datajudFalso()
+  const N = cnj('5004001', '2025', '8', '19', '0001')
+  const judicial = { nome: 'fixo', consultar: async () => ({ dados: { completo: true, processos: [{ numeroCnj: N, polo: 'Réu', situacao: 'Ativo', identificadoPor: 'cpf' }] }, custoCentavos: 0 }) }
+  const original = dj.consultar
+  let chamadas = 0, falharAte = 1
+  dj.consultar = async n => { if (++chamadas <= falharAte) throw new ErroFonte('http_504'); return original(n) }
+  const ctx = montar({ datajud: dj, env: { ANDAMENTOS_REPETIR_APOS_MS: '20', ANDAMENTOS_REPETICOES: '2' }, fornecedores: { judicial } })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const esperar = async () => { for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 30)); await ctx.servico.aguardarSegundoPlano() } }
+  const a = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  await esperar()
+  assert.equal(ctx.servico.obterAnalise('op1', a.id).andamentos.situacao, 'concluido', 'a segunda tentativa, automática, completou')
+  assert.equal(chamadas, 2)
+  // Fonte fora do ar de vez: para depois do número configurado de repetições.
+  chamadas = 0; falharAte = Infinity
+  const b = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  await esperar()
+  assert.equal(ctx.servico.obterAnalise('op1', b.id).andamentos.situacao, 'parcial')
+  assert.equal(chamadas, 3, 'a primeira e duas repetições')
+})

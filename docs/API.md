@@ -187,6 +187,7 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 - Monitoramento com publicações: a publicação é reconhecida pelo identificador do diário (correção de texto ou mudança de `PUBLICACOES_MAX_*` não gera novidade). Novas além das que têm texto guardado aparecem como um item "Outras publicações". Falha do diário não derruba a verificação, mas fica em `ultimoErro` (`publicacoes:<código>`) e no contador `falhasPublicacoes` do ciclo. No acesso do titular (`POST /v1/titulares/acesso`), o texto das publicações só vai para processo confirmado; nos demais, `terceirosOmitidos: true`.
 - Relatórios salvos por `npm run analisar` (pasta `relatorios` ao lado do banco, ou `RELATORIOS_DIR`; o comando e o serviço usam a mesma regra) são apagados pelo serviço quando a análise é eliminada ou expira.
 - Alvo de requisição malformado: 400 `url_invalida`.
+- Quando os andamentos ficam `parcial` (DataJud ou diário falharam), o serviço tenta de novo sozinho depois de `ANDAMENTOS_REPETIR_APOS_MS` (padrão 3 minutos), até `ANDAMENTOS_REPETICOES` vezes (padrão 2; 0 desliga). `POST …/andamentos` continua disponível para repetir à mão.
 - A repetição de andamentos consulta primeiro quem nunca foi consultado e encerra a rodada depois de três erros seguidos da mesma fonte.
 
 **Resumo de cada processo** — em `andamentos.processos[numero].resumo`

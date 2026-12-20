@@ -108,6 +108,9 @@ function carregarConfig(env = process.env) {
     // Com PUBLICACOES_DJEN ligado ela já acontece.
     identidadeDjen: (env.IDENTIDADE_DJEN || 'desativado') === 'ativado',
     andamentosMaxPorAnalise: inteiro(env, 'ANDAMENTOS_MAX_POR_ANALISE', 10, 0, 50),
+    // DataJud e diário falham com frequência (429, 504): o que faltou é tentado de novo sozinho, depois de uma espera.
+    andamentosRepeticoes: inteiro(env, 'ANDAMENTOS_REPETICOES', 2, 0, 10),
+    andamentosRepetirAposMs: inteiro(env, 'ANDAMENTOS_REPETIR_APOS_MS', 180000, 10, 3_600_000),
     maxAnalisesPorAutorizacaoDia: inteiro(env, 'MAX_ANALISES_POR_AUTORIZACAO_DIA', 10, 1, 1000),
     retencaoAnaliseDias: inteiro(env, 'RETENCAO_ANALISE_DIAS', 30, 1, 3650),
     retencaoAutorizacaoDias: inteiro(env, 'RETENCAO_AUTORIZACAO_DIAS', 1825, 0, 7300),

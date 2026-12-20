@@ -464,6 +464,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   // Uma tarefa por análise: a trava e o "pendente" valem só para a própria análise.
   const andamentosEmCurso = new Map()
 
+  const repeticoesDeAndamentos = new Map(), esperas = new Set()
   function iniciarAndamentos(id) {
     if (!datajud || !config.andamentosMaxPorAnalise) return null
     const linha = db.prepare('select resultado, autorizacao_id from analises where id = ?').get(id)
@@ -532,7 +533,15 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
         seguidosDatajud = erro ? seguidosDatajud + 1 : 0
         if (erro === 'limite_fornecedor' || seguidosDatajud >= 3) break
       }
-      gravarAndamentos(id, fechar(feitos))
+      const final = fechar(feitos)
+      gravarAndamentos(id, final)
+      // Ficou faltando algo (falha ou limite da fonte): nova tentativa sozinha, poucas vezes e com espera.
+      const feitas = repeticoesDeAndamentos.get(id) ?? 0
+      if (final.situacao === 'parcial' && feitas < config.andamentosRepeticoes) {
+        repeticoesDeAndamentos.set(id, feitas + 1)
+        const espera = setTimeout(() => { esperas.delete(espera); try { iniciarAndamentos(id) } catch { /* banco fechado ou análise eliminada */ } }, config.andamentosRepetirAposMs)
+        espera.unref(); esperas.add(espera)
+      } else repeticoesDeAndamentos.delete(id)
     }).catch(() => {
       try { gravarAndamentos(id, fechar(feitos, 'parcial')) } catch { /* banco fechado */ }
     })
