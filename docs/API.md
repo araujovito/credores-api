@@ -17,8 +17,8 @@ Erros: `{"erro": {"codigo": "...", "mensagem": "..."}}`.
 | Status | Quando |
 |---|---|
 | 400 | dados inválidos (`cpf_invalido`, `termo_invalido`, `dados_invalidos`, `operador_obrigatorio`, `json_invalido`) |
-| 401 | chave de API ausente ou errada |
-| 403 | `autorizacao_vencida`, `autorizacao_revogada`, `autorizacao_futura`, `fora_do_escopo`, `revisor_igual_executor`, `autorizacao_nao_permite` |
+| 401 `nao_autenticado` | chave de API ausente ou errada |
+| 403 | `autorizacao_vencida`, `autorizacao_revogada`, `fora_do_escopo`, `revisor_igual_executor`, `autorizacao_nao_permite` |
 | 404 | registro inexistente ou já eliminado |
 | 409 | `em_andamento`, `operacao_conflitante`, `ja_revogada`, `nao_concluida`, `analise_descartada` (autorização revogada ou titular eliminado durante a consulta: nada foi gravado) |
 | 429 | `limite_de_analises`: passou de `MAX_ANALISES_POR_AUTORIZACAO_DIA` (padrão 10) análises novas da mesma autorização em 24 h |
@@ -62,11 +62,11 @@ Nenhuma consulta é feita sem uma autorização válida cujo escopo cubra as fon
 { "autorizacaoId": "…", "fontes": ["cadastro", "financeiro"], "idOperacao": "pedido-8f2c1a" }
 ```
 
-- **`idOperacao` é obrigatório.** Gere um por clique/pedido no sistema de origem e **reenvie o mesmo valor** se a chamada cair. Com o mesmo valor:
+- **`idOperacao` é obrigatório** (8 a 100 caracteres entre letras, números, `_` e `-`). Gere um por clique/pedido no sistema de origem e **reenvie o mesmo valor** se a chamada cair. Com o mesmo valor:
   - análise concluída → devolve a mesma (`200`, `"reaproveitada": true`), **sem chamar fornecedor de novo**;
   - ainda executando → `409 em_andamento`;
-  - interrompida por queda do serviço → executa de novo repassando ao fornecedor a mesma chave de idempotência (`<idOperacao>:<fonte>`).
-- As fontes rodam em paralelo, cada uma com o seu limite (`TEMPO_LIMITE_MS_<FONTE>`; padrão `TEMPO_LIMITE_MS`, ou 90 s para os módulos que passam pela Infosimples). A falha de uma não derruba as outras. Exceção: pedidas juntas, `judicial` começa depois de `cadastro`, para buscar processos também pelo nome oficial da Receita. No limite, a fonte é avisada e tem até 2 s para entregar o que já obteve. **A chamada é síncrona e pode levar minutos** (pior caso, cerca de 3 min com cadastro + judicial): use tempo limite folgado no cliente; se desistir e reenviar com o mesmo `idOperacao`, recebe 409 `em_andamento` até terminar.
+  - interrompida por queda do serviço → executa de novo. A chave de idempotência (`<idOperacao>:<fonte>`) só chega ao fornecedor pelo adaptador `http-padrao`; nos módulos da Infosimples a repetição gera nova cobrança.
+- As fontes rodam em paralelo, cada uma com o seu limite (`TEMPO_LIMITE_MS_<FONTE>`; padrão `TEMPO_LIMITE_MS`, ou 90 s para os módulos que passam pela Infosimples; é esse mesmo limite que o módulo pede à Infosimples). A falha de uma não derruba as outras. Exceção: pedidas juntas, `judicial` começa depois de `cadastro`, para buscar processos também pelo nome oficial da Receita. No limite, a fonte é avisada e tem até 2 s para entregar o que já obteve. **A chamada é síncrona e pode levar minutos** (pior caso, cerca de 3 min com cadastro + judicial): use tempo limite folgado no cliente; se desistir e reenviar com o mesmo `idOperacao`, recebe 409 `em_andamento` até terminar.
 - Em `MODO=demonstracao` aceita `"cenario"`: `normal`, `vazio`, `falha`, `lento`, `duplicado`, `homonimo`.
 
 Resposta `201`:
@@ -183,8 +183,8 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 - Alerta `nome_curto`: houve busca pelo nome e o nome mais longo do titular (termo ou Receita) tem até duas palavras, fora de/da/dos: chance alta de homônimo.
 - `processosDeclarados` aceita qualquer número CNJ com dígito verificador correto, inclusive de tribunal que o DataJud não cobre (STF): esse entra na análise sem andamentos. Se a consulta judicial falhar, sai o alerta `declarados_nao_analisados`.
 - `resumo.judicial.cobertura[].quantidade` é o que cada busca achou, **antes** dos descartes de homônimo; `resumo.judicial.quantidade` é o que ficou.
-- Monitoramento com publicações: a publicação é reconhecida pelo identificador do diário (correção de texto ou mudança de `PUBLICACOES_MAX_*` não gera novidade). Novas além das que têm texto guardado aparecem como um item "Outras publicações". Falha do diário não derruba a verificação, mas fica em `ultimoErro` (`publicacoes:<código>`) e no contador `falhasPublicacoes` do ciclo. No acesso do titular (`/v1/titulares/dados`), o texto das publicações só vai para processo confirmado; nos demais, `terceirosOmitidos: true`.
-- Relatórios salvos por `npm run analisar` (pasta `dados/relatorios`, ou `RELATORIOS_DIR`) são apagados pelo serviço quando a análise é eliminada ou expira.
+- Monitoramento com publicações: a publicação é reconhecida pelo identificador do diário (correção de texto ou mudança de `PUBLICACOES_MAX_*` não gera novidade). Novas além das que têm texto guardado aparecem como um item "Outras publicações". Falha do diário não derruba a verificação, mas fica em `ultimoErro` (`publicacoes:<código>`) e no contador `falhasPublicacoes` do ciclo. No acesso do titular (`POST /v1/titulares/acesso`), o texto das publicações só vai para processo confirmado; nos demais, `terceirosOmitidos: true`.
+- Relatórios salvos por `npm run analisar` (pasta `relatorios` ao lado do banco, ou `RELATORIOS_DIR`; o comando e o serviço usam a mesma regra) são apagados pelo serviço quando a análise é eliminada ou expira.
 - Alvo de requisição malformado: 400 `url_invalida`.
 - A repetição de andamentos consulta primeiro quem nunca foi consultado e encerra a rodada depois de três erros seguidos da mesma fonte.
 
@@ -236,6 +236,17 @@ Devolve a mesma análise como uma página HTML (sem script e sem recurso externo
 - Erro de fonte próprio do DJEN: `nome_insuficiente` (nome do titular com uma palavra só).
 
 Quando `cadastro` e `judicial` são pedidos juntos, a busca de processos pelo nome usa também o nome oficial da Receita (além do nome do termo). Partículas (`de`, `da`, `dos`…) são ignoradas na comparação.
+
+### Regras de entrada e erros que faltavam nesta página
+
+- `POST /v1/autorizacoes`: `concedidaEm` não pode ser futura; `validaAte` de hoje em diante; `nome` até 200 caracteres; `finalidade` até 1000; `escopos` sem repetição; 400 `numero_invalido` para item de `processosDeclarados` com dígito verificador errado.
+- Notas: revisão até 4000 caracteres, decisão de identidade até 2000; `decisoes` de 1 a 100 itens.
+- `limite` nas listagens: monitoramento (padrão 100, máximo 500), análises (máximo 200), auditoria (máximo 1000); o `limite` da verificação é cortado em `MONITORAMENTO_LOTE`.
+- `POST …/andamentos`: 503 `datajud_desativado`, 409 `nao_concluida`. `POST …/identidade`: 409 `sem_processos`, 409 `nao_concluida`. `POST …/monitoramento`: 409 `nao_concluida`.
+- Recurso inexistente: 404 `nao_encontrado`.
+- Campos da análise não mostrados nos exemplos: `fontesSolicitadas`, `executadaPor`, `criadaEm`, `concluidaEm`, `fontes.<fonte>.custoCentavos`, `resumo.dividas`, `homonimosDescartados`, `decisoesIdentidade[]`, `revisaoAnterior`; em `andamentos`: `iniciadoEm`, `concluidoEm`, `total`; por processo: `advogados[]`, `cpfNoTexto`, `outroCpfJuntoAoNome`, `resumo`. `assuntos` vem sempre do DataJud; `partes` e `totalPublicacoes` vêm com `PUBLICACOES_DJEN` ou `IDENTIDADE_DJEN`.
+- `fontes.dividas.dados.estadualRj` (com `DIVIDAS_PGE_RJ`): `{ situacao, consta, registros, totalCentavos? }`. Em `cobertura[]`, `CNIA` e `TCU` aparecem com `meio: "certidao"`, `certidao.consta`, `quantidade` e, no TCU, `certidao.listas`.
+- Respostas: revogação devolve a autorização com `analisesEliminadas`; eliminação, `{ eliminado, autorizacoes, analises, monitorados }`; a verificação do monitoramento inclui `falhasPublicacoes`.
 
 ## 3. Obter documentos
 
@@ -309,7 +320,7 @@ Acompanha os andamentos (DataJud) de processos do titular **enquanto a autoriza�
 { "analiseId": "…", "numeros": ["0801111-23.2024.8.19.0038"] }
 ```
 
-- `analiseId`: inclui os processos da análise **achados pelo CPF**. Os achados só pelo nome (possível homônimo) entram apenas se o número for listado em `numeros`, depois de conferidos.
+- `analiseId`: inclui os processos da análise com **identidade confirmada** (achados pelo CPF, declarados pelo titular, com o CPF no texto ou conferidos na revisão). Os demais entram apenas se o número for listado em `numeros`.
 - `numeros`: até 100 números CNJ (dígito verificador conferido).
 - Resposta 201: `{ "incluidos": [...], "jaMonitorados": [...], "recusados": [{ "numero", "motivo" }] }`. Limite de `MONITORAMENTO_MAX_POR_AUTORIZACAO` (padrão 100) ativos por autorização.
 
@@ -332,7 +343,7 @@ Com `MONITORAMENTO=ativado`, o próprio serviço roda esse ciclo a cada hora, em
 | Erro | Quando |
 |---|---|
 | 403 `autorizacao_vencida` / `autorizacao_revogada` / `fora_do_escopo` | autorização não permite |
-| 400 `analise_de_outra_autorizacao` | `analiseId` de outro titular |
+| 400 `analise_de_outra_autorizacao` | `analiseId` de outra autorização (mesmo que do mesmo titular) |
 | 409 `verificacao_em_andamento` | já há um ciclo rodando |
 | 409 `ja_encerrado` | encerramento repetido |
 | 503 `datajud_desativado` | `DATAJUD` não está `ativado` |

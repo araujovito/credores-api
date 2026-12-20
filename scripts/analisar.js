@@ -23,6 +23,17 @@ const TIPOS = { '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/j
 const FONTES = ['cadastro', 'criminal', 'financeiro', 'judicial', 'dividas']
 const hoje = (dias = 0) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(Date.now() + dias * 86_400_000)
 
+// A mesma pasta que o serviço limpa quando a análise deixa de existir (src/config.js):
+// RELATORIOS_DIR, ou "relatorios" ao lado do banco. Lê só essas duas chaves do .env.
+function pastaDoServico(env) {
+  const raiz = path.join(__dirname, '..')
+  let doArquivo = {}
+  try { doArquivo = require('node:util').parseEnv(fs.readFileSync(path.join(raiz, '.env'), 'utf8')) } catch { /* sem .env */ }
+  const dir = env.RELATORIOS_DIR || doArquivo.RELATORIOS_DIR, banco = env.BANCO || doArquivo.BANCO
+  if (dir) return path.resolve(raiz, dir)
+  return path.join(path.dirname(path.resolve(raiz, banco && banco !== ':memory:' ? banco : 'dados/credores.db')), 'relatorios')
+}
+
 async function principal({ env = process.env, entrada = process.stdin, saida = process.stdout, pasta } = {}) {
   const base = (env.CREDORES_URL || 'http://127.0.0.1:8080').replace(/\/$/, '')
   // A chave, o CPF e o termo vão para este endereço: fora da própria máquina, só com HTTPS.
@@ -116,7 +127,7 @@ async function principal({ env = process.env, entrada = process.stdin, saida = p
     if (j) dizer(`Processos: ${j.quantidade} (réu ${j.reu.length}, autor ${j.autor.length}, outros ${j.outros.length})${analise.andamentos ? `; andamentos ${analise.andamentos.situacao}` : ''}`)
     for (const a of analise.alertas ?? []) dizer(`  ! ${a.mensagem}`)
 
-    const destino = pasta || path.join(__dirname, '..', 'dados', 'relatorios')
+    const destino = pasta || pastaDoServico(env)
     fs.mkdirSync(destino, { recursive: true, mode: 0o700 })
     const arquivo = path.join(destino, `analise-${analise.id}.html`)
     fs.writeFileSync(arquivo, await chamar('GET', `/v1/analises/${analise.id}/relatorio`), { mode: 0o600 })

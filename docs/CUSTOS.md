@@ -28,7 +28,7 @@ Na Jusfy, 30 análises custam cerca de 150 créditos e 50 análises, cerca de 25
 
 ## Custo real medido (18/12/2026, Infosimples)
 
-Uma análise completa com cadastro (Receita/CPF), certidão criminal (PF) e dívidas (PGFN + CNDT) custou **R$ 1,10** e levou 19 s:
+Uma análise completa com cadastro (Receita/CPF), certidão criminal (PF) e dívidas (PGFN + CNDT) custou **R$ 1,10** e levou 19 s (sem a fonte judicial; com `processos-rj` são ≈ R$ 1,88, e ≈ R$ 2,42 com CNIA e dívida ativa do RJ):
 
 | Fonte | Custo por consulta |
 |---|---|
@@ -36,7 +36,7 @@ Uma análise completa com cadastro (Receita/CPF), certidão criminal (PF) e dív
 | criminal (PF) | R$ 0,26 |
 | dívidas (PGFN R$ 0,32 + CNDT R$ 0,26) | R$ 0,58 |
 
-Em volume: 30 análises custam cerca de R$ 33 e 50 análises, cerca de R$ 55. Como a **franquia mínima da Infosimples é R$ 100/mês** (consumo, não taxa), até cerca de 90 análises por mês o custo efetivo fica em R$ 100. Ainda faltam processos (Escavador, preço não público) e negativações (Serasa; não existe na Infosimples).
+Em volume: 30 análises custam cerca de R$ 33 e 50 análises, cerca de R$ 55. Como a **franquia mínima da Infosimples é R$ 100/mês** (consumo, não taxa), até cerca de 90 análises por mês sem a fonte judicial (≈ 53 com ela) o custo efetivo fica em R$ 100. Processos passaram a sair pelo módulo próprio `processos-rj` (20/12/2026); faltam e negativações (Serasa; não existe na Infosimples).
 
 ## Conta refeita: a empresa já tem Serasa (18/12/2026)
 

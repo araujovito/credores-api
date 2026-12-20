@@ -33,7 +33,7 @@ function exigirTribunaisPermitidos(lista) {
 }
 
 // Texto de publicação -> texto puro. O conteúdo vem da rede: a limpeza é linear
-// (sem expressão que possa travar com entrada malformada), decodifica entidades
+// (sem expressão nem busca repetida que possa travar com entrada malformada), decodifica entidades
 // uma vez só, tira caracteres de controle e não deixa nada com cara de marcação.
 const ACENTOS = { acute: '\u0301', grave: '\u0300', circ: '\u0302', tilde: '\u0303', cedil: '\u0327', uml: '\u0308' }
 const ENTIDADES = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", ordm: 'º', ordf: 'ª', sect: '§', deg: '°', ndash: '–', mdash: '—', laquo: '«', raquo: '»', hellip: '…', bull: '•', middot: '·', copy: '©', reg: '®', euro: '€', frac12: '½' }

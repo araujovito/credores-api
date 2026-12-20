@@ -16,11 +16,11 @@ function criar({ env }) {
     ? { ...env, INFOSIMPLES_BASE_URL: env.INFOSIMPLES_URL.replace(/antecedentes-criminais\/pf\/emit\/?$/, '') }
     : env
   const cliente = criarCliente(envCliente)
-  const limiteMs = Number(env.TEMPO_LIMITE_MS_CRIMINAL || env.TEMPO_LIMITE_MS || 90000)
+  const limitePadraoMs = Number(env.TEMPO_LIMITE_MS_CRIMINAL || 90000)
 
   return {
     nome: 'infosimples-pf',
-    async consultar({ cpf, nome, nascimento, nomeMae, ufNascimento, signal }) {
+    async consultar({ cpf, nome, nascimento, nomeMae, ufNascimento, signal, limiteMs = limitePadraoMs }) {
       // A chamada pode ser cobrada: não chama sem os dados que a PF exige.
       if (!nascimento) throw new ErroFonte('nascimento_obrigatorio')
       // Teste real (18/12/2026): sem nome da mãe a PF recusou e a chamada foi cobrada.

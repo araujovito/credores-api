@@ -61,10 +61,11 @@ function criar({ env }) {
   if (!['ativado', 'desativado', undefined, ''].includes(env.DIVIDAS_PGE_RJ)) throw new Error('DIVIDAS_PGE_RJ deve ser ativado ou desativado')
   const comPgeRj = env.DIVIDAS_PGE_RJ === 'ativado'
   const cliente = criarCliente(env)
-  const limiteMs = Number(env.TEMPO_LIMITE_MS_DIVIDAS || env.TEMPO_LIMITE_MS || 60000)
+  const limitePadraoMs = Number(env.TEMPO_LIMITE_MS_DIVIDAS || 90000)
   return {
     nome: 'infosimples-dividas',
-    async consultar({ cpf, signal }) {
+    // limiteMs vem do serviço (TEMPO_LIMITE_MS_DIVIDAS, padrão 90 s): é o tempo pedido à Infosimples.
+    async consultar({ cpf, signal, limiteMs = limitePadraoMs }) {
       const partes = await Promise.allSettled([
         cliente.chamar('receita-federal/pgfn/devedores', { cpf }, { signal, limiteMs, aceitar: [612] }),
         cliente.chamar('tribunal/tst/cndt', { cpf }, { signal, limiteMs }),

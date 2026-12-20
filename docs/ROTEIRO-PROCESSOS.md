@@ -43,7 +43,7 @@ O que está marcado **[verificado]** foi conferido na fonte oficial ou numa cham
 
 Consequências para o roteiro:
 
-1. **TRT1 fica fora da busca por nome.** O DJEN tecnicamente devolve comunicações do TRT1 pelo nome da parte, mas usar isso para levantar ações trabalhistas de uma pessoa contraria o art. 4º, § 1º, II. Para a Justiça do Trabalho, o caminho oficial é a **certidão (CEAT)**, que já está em uso. *Decisão do jurídico.*
+1. **TRT1 fica fora da busca por nome.** O DJEN tecnicamente devolve comunicações do TRT1 pelo nome da parte, mas usar isso para levantar ações trabalhistas de uma pessoa contraria o art. 4º, § 1º, II. Para a Justiça do Trabalho, o caminho oficial é a **certidão (CEAT)**, que já está em uso. *Decisão do jurídico.* **[Plano original: substituído em 20/12/2026; o TRT1 entra na busca pelo nome quando configurado. Ver JURIDICO item 15.]**
 2. **Processos criminais encerrados** (absolvição, extinção, pena cumprida) não devem entrar na análise, mesmo que apareçam no DJEN ou no DataJud. O consolidador precisa filtrar por classe e situação. *Decisão do jurídico sobre o critério.*
 3. **Autos por credencial de advogado não vinculado** têm finalidade restrita ("apenas de registro"). Uma análise de crédito dificilmente se enquadra. *Decisão do jurídico.* Alternativa que a resolução prevê: **a própria parte** acessa tudo — o titular, que já autoriza a análise, pode fornecer as peças.
 4. **LGPD**: dado público não libera qualquer uso. A finalidade (análise de crédito com autorização) e a retenção (`RETENCAO_ANALISE_DIAS`) já estão no projeto; um índice próprio (Fase 4) exige base legal e retenção próprias, porque guardaria dados de quem **não** autorizou nada.
@@ -62,8 +62,8 @@ Cada fase entrega algo utilizável sozinho. Esforço em dias de trabalho com Cla
 
 Feito: fonte `judicial` com `FONTE_JUDICIAL=processos-rj` (Infosimples por CPF + DJEN pelo nome, em paralelo, falha parcial sem derrubar o resto) e monitoramento pelo DataJud (`/v1/monitoramento`, ver docs/API.md § 7). Diferenças em relação ao plano abaixo:
 
-- **DataJud não entra dentro da análise.** Cada processo leva de 17 a 47 s e o DataJud limita chamadas seguidas: completar 5 processos travaria a análise por minutos. Os andamentos vêm pelo monitoramento (primeira verificação = capa e andamentos atuais) ou por `GET /v1/processos/{numero}`.
-- **Monitoramento só pelo DataJud.** Rodar DJEN por nome periodicamente gastaria o limite de 20 requisições e repetiria a conferência de homônimos; fica para quando o volume pedir.
+- **DataJud roda depois da análise, em segundo plano** (até `ANDAMENTOS_MAX_POR_ANALISE` processos), sem segurar a resposta: cada processo leva de 17 a 47 s. Também há `GET /v1/processos/{numero}` e o monitoramento.
+- **Monitoramento pelo DataJud e, com `PUBLICACOES_DJEN`, pelo diário, sempre pelo número do processo.** Não há busca periódica por nome (gastaria o limite de 20 requisições e repetiria a conferência de homônimos).
 - **TRF2 fica só pelo CPF** (eproc cobre a Justiça Federal do RJ); o DJEN pode incluí-lo por configuração.
 - **Criminais encerrados (art. 4º, § 1º, I):** o DJEN não diz se o processo criminal terminou; a separação fica com a revisão humana. Ponto para o jurídico.
 - **TRT1 pelo nome liberado (20/12/2026):** a recusa no código foi retirada por decisão dos responsáveis; o TRT1 entra na busca pelo nome quando listado em `PROCESSOS_RJ_DJEN`. O que este roteiro diz abaixo sobre "sem TRT1" reflete o plano original. Ver docs/JURIDICO.md, item 15.
@@ -73,7 +73,7 @@ Feito: fonte `judicial` com `FONTE_JUDICIAL=processos-rj` (Infosimples por CPF +
 
 ### Fase 1 — Descoberta por CPF com o que já é pago (≈ 1 dia)
 
-Adaptador `infosimples-processos-rj` para a fonte `judicial`, no contrato que já existe (`src/fornecedores/contrato.js`):
+Adaptador `processos-rj` (no plano, `infosimples-processos-rj`) para a fonte `judicial`, no contrato que já existe (`src/fornecedores/contrato.js`):
 
 - Em paralelo: **TJRJ eproc** e **TRF2 eproc** por CPF (listas de processos) e **TRT1 CEAT** (tem ou não tem). Custo ≈ **R$ 0,78 por análise**.
 - `identificadoPor: 'cpf'` (a busca foi pelo documento), `completo: false` com a lista do que **não** foi coberto (TJRJ PJe/DCP, TRE-RJ, outros estados).
@@ -86,7 +86,7 @@ Adaptador `infosimples-processos-rj` para a fonte `judicial`, no contrato que j�
 
 Cobre o que a Infosimples não alcança: TJRJ no PJe e no sistema antigo, TRE-RJ, e reforça TRF2.
 
-- Busca `nomeParte` + `siglaTribunal` (TJRJ, TRF2, TRE-RJ), período configurável, 100 por página, respeitando `x-ratelimit-remaining` e esperando 1 minuto após 429.
+- Busca `nomeParte` + `siglaTribunal` (TJRJ, TRF2, TRE-RJ), período configurável, 100 por página, sem nova tentativa automática depois de 429 (a parte sai como falha e pode ser repetida).
 - **Sem TRT1** (art. 4º, § 1º, II) e **sem criminais encerrados** (art. 4º, § 1º, I), salvo decisão diferente do jurídico.
 - Resultado marcado `identificadoPor: 'nome'`: o consolidador já trata homônimos e manda para revisão humana. Processos que também vieram pelo CPF (Fase 1) sobem de confiança.
 - Só acha processos **com publicação** no DJEN; processos parados sem intimação recente não aparecem. A resposta diz isso.
@@ -209,7 +209,7 @@ O tamanho médio vem de amostras pequenas e varia muito (TRT1 ≈ 50 KB por regi
 
 - Burlar captcha ou outra proteção dos sites dos tribunais.
 - Usar vários IPs para contornar limite de requisições (o DJEN chama isso de uso abusivo).
-- Buscar ações trabalhistas pelo nome ou CPF da parte.
+- ~~Buscar ações trabalhistas pelo nome ou CPF da parte.~~ (Plano original; liberado em 20/12/2026, JURIDICO item 15.)
 - Consultar qualquer CPF sem autorização registrada do titular.
 
 ## 6. Decisões pendentes

@@ -1,6 +1,6 @@
 # Como ligar um fornecedor real
 
-Cada fonte (`cadastro`, `criminal`, `financeiro`, `judicial`) é ligada por variável de ambiente:
+Cada fonte (`cadastro`, `criminal`, `financeiro`, `judicial`, `dividas`) é ligada por variável de ambiente:
 
 ```
 FONTE_JUDICIAL=desativada      # padrão em produção: aparece como "sem_integracao"
@@ -52,7 +52,7 @@ O serviço cuida do resto: tempo limite (`signal`), validação da resposta, cif
 | cadastro | `infosimples-receita-cpf` | **Em uso, testado com dado real** em 18/12/2026: situação, nome, inscrição, óbito e comprovante. R$ 0,26 por consulta. Exige nascimento. Não precisa de contrato com o Serpro. |
 | dividas | `infosimples-dividas` | **Em uso, testado com dado real.** Consulta em paralelo a PGFN (dívida ativa da União e do FGTS) e a CNDT do TST (devedores trabalhistas, nacional), com certidão em PDF. R$ 0,58 por consulta (0,32 + 0,26). |
 | cadastro (alternativa) | `serpro` | **Pronto.** Escrito a partir da documentação oficial da Consulta CPF v3 e testado contra servidor que reproduz as respostas, os códigos de erro e os CPFs de teste dela. O endpoint real foi chamado e respondeu, mas pediu credencial. Falta a credencial. |
-| judicial | `processos-rj` | **Pronto, construção própria (20/12/2026).** Infosimples por CPF (TJRJ e TRF2 eproc, certidão do TRT1; ≈ R$ 0,78) + DJEN pelo nome (TJRJ e TRE-RJ, grátis). Chamadas reais com CPF autorizado em 20/12 voltaram sem processo (612); o formato da lista com processos segue a documentação da Infosimples e **ainda não foi visto em resposta real**. DJEN conferido ao vivo. |
+| judicial | `processos-rj` | **Pronto, construção própria (20/12/2026).** Infosimples por CPF (TJRJ e TRF2 eproc, certidão do TRT1; ≈ R$ 0,78) + opcionalmente DJEN pelo nome (`PROCESSOS_RJ_DJEN`, vazio por padrão; grátis). Chamadas reais com CPF autorizado em 20/12 voltaram sem processo (612); o formato da lista com processos segue a documentação da Infosimples e **ainda não foi visto em resposta real**. DJEN conferido ao vivo. |
 | judicial (alternativa) | `escavador` | **Pronto.** Escrito a partir da documentação oficial da API v2 (`/api/v2/envolvido/processos`), com paginação por cursor e custo pelo cabeçalho `Creditos-Utilizados`. Falta o token. |
 | financeiro | — | Sem módulo. A Infosimples **não tem** Serasa, SPC nem Boa Vista: conferido no catálogo público de 852 APIs. Protesto só aparece o da dívida ativa de MG. Negativação em birô de crédito particular continua dependendo da Jusfy ou de contrato com a Serasa.  a Serasa entrega o layout da API pelo representante comercial ou pela central (11) 3003-7372, segundo o [portal de integração](https://www.serasaexperian.com.br/portal-integracao/). Também há intermediários, como TecnoSpeed e Asaas. |
 | criminal | `infosimples-pf` | **Funcionando na fonte real.** Em 18/12/2026 emitiu uma certidão da PF de verdade, com a autorização do titular: nada consta, PDF oficial com QR Code, 3 s, R$ 0,26. |
@@ -61,8 +61,8 @@ O serviço cuida do resto: tempo limite (`signal`), validação da resposta, cif
 
 - O catálogo público está em `https://infosimples.com/consultas/apis.json`: 852 APIs, com parâmetros, campos e adicional de preço. Foi a partir dele que estas fontes foram escolhidas.
 - Base comum em `src/fornecedores/infosimples.js`: código no corpo da resposta, custo de `header.price`, comprovante de `site_receipt`. O timeout enviado nunca fica abaixo de 15 s, porque abaixo disso a API responde 604.
-- Para processos **não** há na Infosimples uma busca nacional por CPF. As APIs de tribunal exigem filtros: o TJRJ pede comarca e período, e o TRF2 respondeu "peça restrita". A busca por CPF em todos os tribunais continua sendo o Escavador.
-- **Processos no RJ pela Infosimples, testados em 18/12/2026 e descartados:**
+- Para processos **não** há na Infosimples uma busca nacional por CPF. As APIs de tribunal exigem filtros: o TJRJ pede comarca e período, e o TRF2 respondeu "peça restrita". A busca por CPF em todos os tribunais continua sendo o Escavador. **[Registro de 18/12/2026. Depois disso entraram TJRJ e TRF2 eproc por CPF e a certidão do TRT1: ver "processos-rj" adiante.]**
+- **Processos no RJ pela Infosimples, testados em 18/12/2026 e descartados na época** (a certidão do TRT1 foi adotada depois, no `processos-rj`):
   - `tribunal/trf2/certidao` expirou depois de 120 s (605, não cobrado), então não dá para depender dela;
   - `tribunal/trt1/ceat` respondeu em 18 s (R$ 0,26), mas só diz se há ação trabalhista, sem lista, polo ou valor. Quem processou o antigo empregador também "consta", o que confundiria o relatório. Débito trabalhista já aparece na CNDT, que fica na fonte `dividas`.
 - A **PGFN demora até cerca de 20 s** e devolve 612 ("nenhum devedor"), que **é cobrado e significa não consta**. Use `TEMPO_LIMITE_MS_DIVIDAS=60000`.
@@ -92,7 +92,7 @@ O serviço cuida do resto: tempo limite (`signal`), validação da resposta, cif
 - **API oficial da PF** ([Conecta gov.br](https://www.gov.br/conecta/catalogo/apis/antecedentes-criminais)): o acesso é só para "órgão Público Federal e Estadual". Ela devolve número do requerimento e mensagem ("Nada consta" ou comparecimento a uma unidade da PF). Pelo próprio catálogo, não emite certidão "consta", por causa dos homônimos.
 - **Infosimples** ([página do produto](https://infosimples.com/consultas/antecedentes-criminais-pf-emit/)): emite a certidão da PF a partir do portal público. Parâmetros: nome, nascimento, CPF, nome da mãe, nome do pai e UF de nascimento. Retorno: código, número, emissão, validade e se conseguiu emitir negativa. A documentação da API só abre com conta, então o módulo fica para depois do cadastro.
 - **Direct Data** ([catálogo](https://directd.com.br/central-de-ajuda/apis/catalogo/PoliciaFederalAntecedentesCriminais)): certidão federal e certidões de 18 Tribunais de Justiça.
-- Em qualquer opção, a certidão federal não cobre registros estaduais. Pela PF, quem tem homônimo pode não conseguir emitir pela internet: trate como `falha` com código próprio, nunca como "nada consta". Registre `nomeMae` na autorização, porque é pedido por essas fontes.
+- Em qualquer opção, a certidão federal não cobre registros estaduais. Pela PF, quem tem homônimo pode não conseguir emitir pela internet: o módulo devolve `resultado: "nao_emitida"` (com alerta), nunca "nada consta". Registre `nomeMae` na autorização, porque é pedido por essas fontes.
 
 ### Serpro (cadastro)
 
@@ -125,7 +125,7 @@ Num teste com titular autorizado e processos conhecidos no RJ, repetido de ponta
 | TJRJ no PJe (juizados especiais cíveis) | não achou (esperado: o serviço só cobre o eproc do TJRJ) | achou |
 | TJRJ, processo mais antigo citado pelo titular | não achou | não achou (provável: sem publicação no DJEN desde 2024; não verificado) |
 
-- **Consequência:** "nenhum processo" pelo CPF **não** significa que não exista processo. Por isso o padrão recomendado é `PROCESSOS_RJ_DJEN=TJRJ,TRF2,TRE-RJ`.
+- **Consequência:** "nenhum processo" pelo CPF **não** significa que não exista processo. Por isso a configuração recomendada é `PROCESSOS_RJ_DJEN=TJRJ,TRF2,TRE-RJ,TRT1` (no código o padrão é vazio).
 - **Hipóteses para o TRF2, não verificadas:** a consulta pública por CPF não lista processos baixados; os do juizado especial federal ficam em outra base; ou o CPF da parte autora não aparece nesses processos.
 - **A busca própria não substitui uma base histórica:** processo antigo sem publicação recente não aparece por nenhum dos dois meios.
 

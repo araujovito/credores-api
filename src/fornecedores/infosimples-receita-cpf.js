@@ -11,10 +11,10 @@ const titulo = s => String(s || '').toLowerCase().replace(/(^|\s)\S/g, c => c.to
 
 function criar({ env }) {
   const cliente = criarCliente(env)
-  const limiteMs = Number(env.TEMPO_LIMITE_MS_CADASTRO || env.TEMPO_LIMITE_MS || 60000)
+  const limitePadraoMs = Number(env.TEMPO_LIMITE_MS_CADASTRO || 90000)
   return {
     nome: 'infosimples-receita-cpf',
-    async consultar({ cpf, nascimento, signal }) {
+    async consultar({ cpf, nascimento, signal, limiteMs = limitePadraoMs }) {
       if (!nascimento) throw new ErroFonte('nascimento_obrigatorio')
       const r = await cliente.chamar('receita-federal/cpf', { cpf, birthdate: nascimento }, { signal, limiteMs })
       const d = r.data[0]

@@ -50,7 +50,7 @@ test('Receita/CPF: converte datas e situação, confere o CPF e exige nascimento
     const r = validarResposta('cadastro', await a.consultar({ cpf: '52998224725', nascimento: '1987-05-14' }), 1e6)
     assert.deepEqual(r.dados, { nome: 'MARINA EXEMPLO', nascimento: '1987-05-14', situacao: 'Regular', inscricao: '2005-01-10', codigoComprovante: '1F23.C45D.CE6C.7890' })
     assert.equal(r.custoCentavos, 26)
-    assert.deepEqual(f.pedidos[0].p, { token: 'tk', timeout: '55', cpf: '52998224725', birthdate: '1987-05-14' })
+    assert.deepEqual(f.pedidos[0].p, { token: 'tk', timeout: '85', cpf: '52998224725', birthdate: '1987-05-14' })
     await assert.rejects(a.consultar({ cpf: '52998224725', nascimento: '1990-01-01' }), e => e.codigo === 'dados_recusados_pela_fonte' && e.custoCentavos === 26)
     await assert.rejects(a.consultar({ cpf: '52998224725' }), e => e.codigo === 'nascimento_obrigatorio')
     assert.equal(f.pedidos.length, 2)
@@ -96,8 +96,11 @@ test('timeout enviado à Infosimples nunca fica abaixo de 15 s e 604 é erro de 
   const url = await ouvir(f.s)
   try {
     const a = receita.criar({ env: { INFOSIMPLES_BASE_URL: `${url}/api/v2/consultas/`, INFOSIMPLES_TOKEN: 'tk', TEMPO_LIMITE_MS: '15000' } })
-    await assert.rejects(a.consultar({ cpf: '52998224725', nascimento: '1987-05-14' }), e => e.codigo === 'dados_recusados_pela_fonte')
+    // O limite que o serviço manda no pedido é o que vale; TEMPO_LIMITE_MS genérico (15 s) não encurta a chamada à Infosimples.
+    await assert.rejects(a.consultar({ cpf: '52998224725', nascimento: '1987-05-14', limiteMs: 15000 }), e => e.codigo === 'dados_recusados_pela_fonte')
     assert.equal(f.pedidos[0].p.timeout, '15')
+    await assert.rejects(a.consultar({ cpf: '52998224725', nascimento: '1987-05-14' }), e => e.codigo === 'dados_recusados_pela_fonte')
+    assert.equal(f.pedidos[1].p.timeout, '85')
   } finally { await fechar(f.s) }
 })
 
