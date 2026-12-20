@@ -11,7 +11,7 @@ Requer Node.js 22.13 ou mais novo. **Não há dependências externas**: nada de 
 ```bash
 cp .env.exemplo .env
 npm run chaves            # cole as três primeiras linhas no .env; entregue CHAVE_API ao sistema de origem
-npm test                  # 33 testes, incluindo fluxo HTTP e todos os adaptadores
+npm test                  # 41 testes, incluindo fluxo HTTP e todos os adaptadores
 npm start
 ```
 
@@ -57,13 +57,14 @@ src/
   index.js            partida, expurgo horário, encerramento
   config.js           variáveis de ambiente (falha na partida se algo estiver errado)
   servidor.js         HTTP: autenticação, rotas, limites, downloads
-  servico.js          regras: autorização, análise, documentos, revisão, titular, expurgo, métricas
+  servico.js          regras: autorização, análise, documentos, revisão, titular, expurgo, métricas, monitoramento
   consolidar.js       totais, polos, homônimos e alertas de revisão
   banco.js            esquema SQLite
   cripto.js           cifra, HMAC, chave de API
   cpf.js              validação e máscara
   datajud.js          DataJud (CNJ): processo pelo número CNJ, grátis, sem as partes
-  fornecedores/       contrato, base HTTP, Serpro, Escavador, adaptador genérico e simulador
+  djen.js             DJEN (CNJ): processos pelo nome da parte, grátis, sem CPF; recusa Justiça do Trabalho
+  fornecedores/       contrato, base HTTP, Infosimples, processos-rj, Serpro, Escavador, genérico e simulador
 scripts/              gerar chaves, calcular custos
 docs/                 API, fornecedores, pontos jurídicos, modelo de preços
 test/                 node:test
@@ -75,7 +76,7 @@ test/                 node:test
 |---|---|
 | 1. Prova de conceito | Substituída por este serviço. Os cenários do protótipo viraram o simulador. |
 | 2. Aprovação e orçamento | Preços públicos levantados em [docs/CUSTOS.md](docs/CUSTOS.md). Pontos para a revisão jurídica em [docs/JURIDICO.md](docs/JURIDICO.md). A comparação de custos com a Jusfy roda com `npm run custos precos.json` depois de preencher as cotações em [docs/precos.modelo.json](docs/precos.modelo.json). |
-| 3. Integrações | Servidor, segurança, idempotência, tempo limite e auditoria prontos e testados. **Em uso com dado real, pela Infosimples:** cadastro (Receita/CPF), certidão criminal da PF e dívidas (PGFN + CNDT), a R$ 1,10 por análise. Escavador (processos) está pronto e espera credencial. **DataJud** (CNJ, grátis) está pronto para acompanhar processos pelo número (`GET /v1/processos/{numero}`, ligar com `DATAJUD=ativado`); não busca por CPF. Plano para a busca de processos própria (descoberta por CPF, DJEN, autos) em [docs/ROTEIRO-PROCESSOS.md](docs/ROTEIRO-PROCESSOS.md). Serpro fica como alternativa de cadastro. Negativação (Serasa) não existe na Infosimples e depende de contrato. Ver [docs/FORNECEDORES.md](docs/FORNECEDORES.md). |
+| 3. Integrações | Servidor, segurança, idempotência, tempo limite e auditoria prontos e testados. **Em uso com dado real, pela Infosimples:** cadastro (Receita/CPF), certidão criminal da PF e dívidas (PGFN + CNDT), a R$ 1,10 por análise. Escavador (processos) está pronto e espera credencial. **Busca de processos própria (RJ)** pronta: `FONTE_JUDICIAL=processos-rj` acha processos pelo CPF (TJRJ, TRF2, certidão do TRT1, ≈ R$ 0,78) e pelo nome no DJEN (TJRJ, TRE-RJ, grátis); **DataJud** (CNJ, grátis) mostra andamentos pelo número (`GET /v1/processos/{numero}`) e acompanha os processos do titular (`/v1/monitoramento`). Falta ver uma resposta real **com** processos. Roteiro e dimensionamento em [docs/ROTEIRO-PROCESSOS.md](docs/ROTEIRO-PROCESSOS.md). Serpro fica como alternativa de cadastro. Negativação (Serasa) não existe na Infosimples e depende de contrato. Ver [docs/FORNECEDORES.md](docs/FORNECEDORES.md). |
 | 4. Piloto | Roteiro em [docs/PILOTO.md](docs/PILOTO.md). `GET /v1/metricas` mede chamadas, falhas, tempo e custo informado por fornecedor, além de análises conferidas e contestadas. |
 
 ## Operação

@@ -104,7 +104,21 @@ Fonte `dividas`, com duas partes independentes. Se uma falhar, a outra vale e sa
 
 Processos podem trazer `identificadoPor` (`cpf` ou `nome`). Os ligados ao titular só pelo nome saem com `revisarIdentidade: true`.
 
-Códigos de alerta: `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`, `certidao_nao_emitida`, `comprovante_ausente`, `titular_falecido`, `divida_ativa_uniao`, `debito_trabalhista`, `consulta_parcial`.
+Fonte `judicial` com `FONTE_JUDICIAL=processos-rj` (construção própria, RJ): cada processo traz também `tribunal`, `origens` (`cpf`, `nome` ou os dois) e, se veio do DJEN, `ultimaPublicacao`. O resumo traz `cobertura`, o que foi consultado e como:
+
+```json
+"cobertura": [
+  { "tribunal": "TJRJ",   "meio": "cpf",      "situacao": "ok", "quantidade": 1 },
+  { "tribunal": "TRF2",   "meio": "cpf",      "situacao": "falha", "erro": "tempo_esgotado" },
+  { "tribunal": "TRT1",   "meio": "certidao", "situacao": "ok", "certidao": { "consta": false, "numero": "…", "validaAte": "2027-01-19" } },
+  { "tribunal": "TJRJ",   "meio": "nome",     "situacao": "ok", "quantidade": 2 },
+  { "tribunal": "TRE-RJ", "meio": "nome",     "situacao": "ok", "quantidade": 0 }
+]
+```
+
+Uma parte que falha não derruba as outras: sai `completo: false` e o alerta `tribunal_nao_consultado`. Certidão do TRT1 positiva gera `acao_trabalhista` (a Justiça do Trabalho não lista processos por CPF nem por nome; ver docs/ROTEIRO-PROCESSOS.md). O certificado do TRT1 vem como documento da análise.
+
+Códigos de alerta: `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `tribunal_nao_consultado`, `acao_trabalhista`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`, `certidao_nao_emitida`, `comprovante_ausente`, `titular_falecido`, `divida_ativa_uniao`, `debito_trabalhista`, `consulta_parcial`.
 
 Na fonte criminal, `dados.resultado` pode ser `nada_consta`, `consta` ou `nao_emitida`. `nao_emitida` significa só que a certidão não saiu online, não que exista registro.
 
@@ -169,7 +183,45 @@ Capa e andamentos de um processo, pela [API pública do DataJud](https://datajud
 | 504 `tempo_esgotado` | passou de `TEMPO_LIMITE_MS_DATAJUD` (padrão 90 s; respostas levam 15 a 50 s) |
 | 502 `datajud_chave_recusada` | o CNJ trocou a chave pública: copiar a vigente em [datajud-wiki.cnj.jus.br/api-publica/acesso](https://datajud-wiki.cnj.jus.br/api-publica/acesso) para `DATAJUD_CHAVE` |
 
-## 7. Operação
+## 7. Monitoramento de processos — `/v1/monitoramento`
+
+Acompanha os andamentos (DataJud) de processos do titular **enquanto a autorização vale e inclui `judicial`**. Exige `DATAJUD=ativado`.
+
+**Incluir** — `POST /v1/autorizacoes/{id}/monitoramento`
+
+```json
+{ "analiseId": "…", "numeros": ["0801111-23.2024.8.19.0038"] }
+```
+
+- `analiseId`: inclui os processos da análise **achados pelo CPF**. Os achados só pelo nome (possível homônimo) entram apenas se o número for listado em `numeros`, depois de conferidos.
+- `numeros`: até 100 números CNJ (dígito verificador conferido).
+- Resposta 201: `{ "incluidos": [...], "jaMonitorados": [...], "recusados": [{ "numero", "motivo" }] }`. Limite de `MONITORAMENTO_MAX_POR_AUTORIZACAO` (padrão 100) ativos por autorização.
+
+**Verificar** — `POST /v1/monitoramento/verificacao` (corpo opcional `{ "limite": 20 }`)
+
+Consulta no DataJud, um de cada vez, os processos ativos que não foram verificados nas últimas `MONITORAMENTO_INTERVALO_HORAS` (padrão 168 = semanal). A primeira verificação de cada processo é a linha de base; a partir da segunda, andamentos com data posterior ao último conhecido viram uma **novidade**. Se a autorização venceu, foi revogada ou perdeu o escopo `judicial`, o processo é encerrado sem consulta. Um 429 do DataJud interrompe o ciclo (`interrompidaPorLimite: true`); o resto fica para o próximo.
+
+```json
+{ "verificados": 18, "comNovidade": 2, "falhas": 0, "encerrados": 1, "interrompidaPorLimite": false, "pendentes": 0 }
+```
+
+Com `MONITORAMENTO=ativado`, o próprio serviço roda esse ciclo a cada hora, em lotes de `MONITORAMENTO_LOTE`. Sem ele, o sistema de origem chama a rota quando quiser (ex.: cron diário).
+
+**Consultar** — `GET /v1/monitoramento?autorizacaoId=…&situacao=ativo` lista (os com novidade mais recente primeiro); `GET /v1/monitoramento/{id}` traz o resumo atual (capa e 20 últimos andamentos por grau) e as últimas 50 novidades.
+
+**Encerrar** — `POST /v1/monitoramento/{id}/encerramento`.
+
+**Titular e retenção:** revogar a autorização encerra o monitoramento (ou o apaga, com `eliminarAnalises: true`); `POST /v1/titulares/acesso` devolve os processos monitorados; a eliminação do titular os apaga. Encerrados e novidades são expurgados depois de `RETENCAO_ANALISE_DIAS`. O número do processo e os andamentos ficam cifrados no banco.
+
+| Erro | Quando |
+|---|---|
+| 403 `autorizacao_vencida` / `autorizacao_revogada` / `fora_do_escopo` | autorização não permite |
+| 400 `analise_de_outra_autorizacao` | `analiseId` de outro titular |
+| 409 `verificacao_em_andamento` | já há um ciclo rodando |
+| 409 `ja_encerrado` | encerramento repetido |
+| 503 `datajud_desativado` | `DATAJUD` não está `ativado` |
+
+## 8. Operação
 
 - `GET /saude` (sem autenticação): `{"ok": true}`.
 - `GET /v1/fontes`: fornecedor ativo em cada fonte.

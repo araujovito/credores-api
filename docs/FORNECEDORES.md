@@ -52,7 +52,8 @@ O serviço cuida do resto: tempo limite (`signal`), validação da resposta, cif
 | cadastro | `infosimples-receita-cpf` | **Em uso, testado com dado real** em 18/12/2026: situação, nome, inscrição, óbito e comprovante. R$ 0,26 por consulta. Exige nascimento. Não precisa de contrato com o Serpro. |
 | dividas | `infosimples-dividas` | **Em uso, testado com dado real.** Consulta em paralelo a PGFN (dívida ativa da União e do FGTS) e a CNDT do TST (devedores trabalhistas, nacional), com certidão em PDF. R$ 0,58 por consulta (0,32 + 0,26). |
 | cadastro (alternativa) | `serpro` | **Pronto.** Escrito a partir da documentação oficial da Consulta CPF v3 e testado contra servidor que reproduz as respostas, os códigos de erro e os CPFs de teste dela. O endpoint real foi chamado e respondeu, mas pediu credencial. Falta a credencial. |
-| judicial | `escavador` | **Pronto.** Escrito a partir da documentação oficial da API v2 (`/api/v2/envolvido/processos`), com paginação por cursor e custo pelo cabeçalho `Creditos-Utilizados`. Falta o token. |
+| judicial | `processos-rj` | **Pronto, construção própria (20/12/2026).** Infosimples por CPF (TJRJ e TRF2 eproc, certidão do TRT1; ≈ R$ 0,78) + DJEN pelo nome (TJRJ e TRE-RJ, grátis). Chamadas reais com CPF autorizado em 20/12 voltaram sem processo (612); o formato da lista com processos segue a documentação da Infosimples e **ainda não foi visto em resposta real**. DJEN conferido ao vivo. |
+| judicial (alternativa) | `escavador` | **Pronto.** Escrito a partir da documentação oficial da API v2 (`/api/v2/envolvido/processos`), com paginação por cursor e custo pelo cabeçalho `Creditos-Utilizados`. Falta o token. |
 | financeiro | — | Sem módulo. A Infosimples **não tem** Serasa, SPC nem Boa Vista: conferido no catálogo público de 852 APIs. Protesto só aparece o da dívida ativa de MG. Negativação em birô de crédito particular continua dependendo da Jusfy ou de contrato com a Serasa.  a Serasa entrega o layout da API pelo representante comercial ou pela central (11) 3003-7372, segundo o [portal de integração](https://www.serasaexperian.com.br/portal-integracao/). Também há intermediários, como TecnoSpeed e Asaas. |
 | criminal | `infosimples-pf` | **Funcionando na fonte real.** Em 18/12/2026 emitiu uma certidão da PF de verdade, com a autorização do titular: nada consta, PDF oficial com QR Code, 3 s, R$ 0,26. |
 
@@ -104,6 +105,14 @@ O serviço cuida do resto: tempo limite (`signal`), validação da resposta, cif
   - `titular_menor_de_idade` (422/451)
   - `dados_recusados_pela_fonte` (400)
 - **Cobrança, segundo a documentação:** 200, 206 e 404 são cobrados; 400, 401, 403 e 5xx não. Resposta 206 sai com `parcial: true` e gera o alerta `cadastro_parcial`.
+
+### Processos no RJ, construção própria (judicial)
+
+- **Pelo CPF (Infosimples):** `tribunal/tjrj/processo-eproc` (`lista_processos`), `tribunal/trf2/processo-eproc` (`processos_lista`) e `tribunal/trt1/ceat` (só `conseguiu_emitir_certidao_negativa`). Código 612 = nenhum processo. Polo pelo nome do titular entre `autor` e `reu`; se não aparecer, "Não identificado".
+- **Pelo nome (DJEN):** `GET https://comunicaapi.pje.jus.br/api/v1/comunicacao?nomeParte=…&siglaTribunal=…&itensPorPagina=100`, sem data (a API devolve da mais recente para a mais antiga), até `DJEN_MAX_PAGINAS`. A busca da API é aproximada; ficam só os destinatários com nome **igual** ao do titular (acento e caixa ignorados). O texto da publicação não é guardado. Nome de uma palavra só é recusado.
+- **Justiça do Trabalho pelo nome é recusada no código** (Res. CNJ 121/2010, art. 4º, § 1º, II), mesmo que alguém configure.
+- **Limite do DJEN:** 20 requisições por janela, por IP. Sem nova tentativa automática nem troca de IP; 429 vira `limite_fornecedor` só naquele tribunal.
+- **Falha parcial:** cada parte aparece em `cobertura`; só quando todas falham a fonte inteira falha.
 
 ### Escavador (judicial)
 

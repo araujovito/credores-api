@@ -58,6 +58,16 @@ Cada fase entrega algo utilizável sozinho. Esforço em dias de trabalho com Cla
 
 `GET /v1/processos/{numero}`: capa e andamentos de qualquer tribunal menos o STF.
 
+### Fases 1 a 3 ✅ (20/12/2026) — módulo `processos-rj` e monitoramento
+
+Feito: fonte `judicial` com `FONTE_JUDICIAL=processos-rj` (Infosimples por CPF + DJEN pelo nome, em paralelo, falha parcial sem derrubar o resto) e monitoramento pelo DataJud (`/v1/monitoramento`, ver docs/API.md § 7). Diferenças em relação ao plano abaixo:
+
+- **DataJud não entra dentro da análise.** Cada processo leva de 17 a 47 s e o DataJud limita chamadas seguidas: completar 5 processos travaria a análise por minutos. Os andamentos vêm pelo monitoramento (primeira verificação = capa e andamentos atuais) ou por `GET /v1/processos/{numero}`.
+- **Monitoramento só pelo DataJud.** Rodar DJEN por nome periodicamente gastaria o limite de 20 requisições e repetiria a conferência de homônimos; fica para quando o volume pedir.
+- **TRF2 fica só pelo CPF** (eproc cobre a Justiça Federal do RJ); o DJEN pode incluí-lo por configuração.
+- **Criminais encerrados (art. 4º, § 1º, I):** o DJEN não diz se o processo criminal terminou; a separação fica com a revisão humana. Ponto para o jurídico.
+- **Ainda não visto com dado real:** uma resposta da Infosimples **com** processos. O aceite da Fase 1 continua dependendo de um CPF autorizado com processo conhecido.
+
 ### Fase 1 — Descoberta por CPF com o que já é pago (≈ 1 dia)
 
 Adaptador `infosimples-processos-rj` para a fonte `judicial`, no contrato que já existe (`src/fornecedores/contrato.js`):
