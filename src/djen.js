@@ -92,7 +92,8 @@ function criarDjen(env = {}) {
     while (pagina <= maxPaginas) {
       const url = new URL('/api/v1/comunicacao', base)
       url.searchParams.set('nomeParte', nome)
-      url.searchParams.set('siglaTribunal', tribunal)
+      // BRASIL = sem filtro de tribunal: uma consulta só cobre todos os tribunais do diário.
+      if (tribunal !== 'BRASIL') url.searchParams.set('siglaTribunal', tribunal)
       url.searchParams.set('itensPorPagina', '100')
       url.searchParams.set('pagina', String(pagina))
       const j = await lerJson(await requisitar(url, { cabecalhos: { 'user-agent': 'credores-api/1.0' }, signal }))
@@ -109,7 +110,7 @@ function criarDjen(env = {}) {
         if (anterior && (anterior.ultimaPublicacao || '') >= (data || '')) continue
         processos.set(numero, {
           numeroCnj: numero,
-          tribunal,
+          tribunal: tribunal !== 'BRASIL' ? tribunal : /^[A-Z0-9-]{2,10}$/.test(String(item.siglaTribunal)) ? item.siglaTribunal : 'Não informado',
           polo: poloDe(meu.polo),
           ...(texto(item.nomeClasse) ? { classe: texto(item.nomeClasse) } : {}),
           ...(texto(item.nomeOrgao) ? { orgao: texto(item.nomeOrgao) } : {}),

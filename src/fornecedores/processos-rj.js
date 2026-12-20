@@ -21,6 +21,7 @@
 //   INFOSIMPLES_TOKEN=...
 //   PROCESSOS_RJ_CPF=TJRJ,TRF2,TRT1           (padrão: os três)
 //   PROCESSOS_RJ_DJEN=TJRJ,TRE-RJ             (padrão: vazio = DJEN desligado; aceita TRT1)
+//   PROCESSOS_RJ_DJEN=BRASIL                  (uma consulta só, em todos os tribunais do diário; mais homônimos)
 //   TEMPO_LIMITE_MS_JUDICIAL=90000            (recomendado: a Infosimples leva de 15 a 40 s)
 //
 // Uma parte que falha não derruba as outras: ela aparece em "cobertura" com o
@@ -83,6 +84,7 @@ function criar({ env }) {
   const porCpf = listaConfigurada(env.PROCESSOS_RJ_CPF, ['TJRJ', 'TRF2', 'TRT1'])
   for (const t of porCpf) if (!SERVICOS_CPF[t] && !['TRT1', 'CNIA', 'TCU'].includes(t)) throw new Error(`PROCESSOS_RJ_CPF: tribunal sem serviço por CPF: ${t}`)
   const porNome = exigirTribunaisPermitidos(listaConfigurada(env.PROCESSOS_RJ_DJEN, []))
+  if (porNome.includes('BRASIL') && porNome.length > 1) throw new Error('PROCESSOS_RJ_DJEN: BRASIL já cobre todos os tribunais; use sozinho')
   if (!porCpf.length && !porNome.length) throw new Error('PROCESSOS_RJ_CPF e PROCESSOS_RJ_DJEN vazios: nada a consultar')
   const cliente = porCpf.length ? criarCliente(env) : null
   const djen = porNome.length ? criarDjen(env) : null

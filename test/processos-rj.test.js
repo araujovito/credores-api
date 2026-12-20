@@ -387,3 +387,25 @@ test('RJ: listas do TCU pelo CPF; resposta com registro de outra pessoa (filtro 
     assert.ok(depois.includes('cadastro_nao_consultado') && !depois.includes('tribunal_nao_consultado') && !depois.includes('cobertura_parcial'))
   } finally { await fechar(f.s); await fechar(tcu) }
 })
+
+test('RJ: PROCESSOS_RJ_DJEN=BRASIL busca pelo nome em todos os tribunais numa consulta só', async () => {
+  const SP = cnj('1002003', '2023', '8', '26', '0100'), RJ = cnj('0100235', '2024', '8', '19', '0001')
+  const pedidos = []
+  const s = http.createServer((req, res) => {
+    const q = Object.fromEntries(new URL(req.url, 'http://x').searchParams)
+    pedidos.push(q)
+    res.setHeader('content-type', 'application/json')
+    const itens = [{ ...publicacao(SP, 'TJSP', [['MARINA EXEMPLO', 'P']]) }, { ...publicacao(RJ, 'TJRJ', [['MARINA EXEMPLO', 'A']]) }, { ...publicacao(RJ, 'constructor', [['OUTRA PESSOA', 'A']]) }]
+    res.end(JSON.stringify({ status: 'success', count: itens.length, items: itens }))
+  })
+  const url = await ouvir(s)
+  try {
+    assert.throws(() => processosRj.criar({ env: { INFOSIMPLES_TOKEN: 'tk', DJEN_URL: url, PROCESSOS_RJ_CPF: '', PROCESSOS_RJ_DJEN: 'BRASIL,TJRJ' } }), /BRASIL já cobre/)
+    const a = processosRj.criar({ env: { INFOSIMPLES_TOKEN: 'tk', DJEN_URL: url, PROCESSOS_RJ_CPF: '', PROCESSOS_RJ_DJEN: 'BRASIL' } })
+    const r = validarResposta('judicial', await a.consultar({ cpf: '52998224725', nome: 'Marina Exemplo' }), 1e6)
+    assert.equal(pedidos.length, 1)
+    assert.equal(pedidos[0].siglaTribunal, undefined, 'sem filtro de tribunal')
+    assert.deepEqual(r.dados.processos.map(p => [p.numeroCnj, p.tribunal, p.polo]).sort(), [[RJ, 'TJRJ', 'Autor'], [SP, 'TJSP', 'Réu']].sort())
+    assert.deepEqual(r.dados.cobertura, [{ tribunal: 'BRASIL', meio: 'nome', situacao: 'ok', quantidade: 2 }])
+  } finally { await fechar(s) }
+})

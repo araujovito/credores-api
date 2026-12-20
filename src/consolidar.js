@@ -80,14 +80,14 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
     for (const c of cobertura || []) {
       const como = { cpf: 'pelo CPF', nome: 'pelo nome', certidao: 'da certidão' }[c.meio]
       if (c.situacao === 'falha' && ['CNIA', 'TCU'].includes(c.tribunal)) alerta('judicial', 'cadastro_nao_consultado', `A consulta ao cadastro ${c.tribunal === 'CNIA' ? 'de improbidade do CNJ' : 'de sanções do TCU'} falhou (${c.erro}): repetir a análise para ter esse resultado.`)
-      else if (c.situacao === 'falha') alerta('judicial', 'tribunal_nao_consultado', `A consulta ${como} no ${c.tribunal} falhou (${c.erro}): processos desse tribunal podem estar faltando.`)
+      else if (c.situacao === 'falha') alerta('judicial', 'tribunal_nao_consultado', c.tribunal === 'BRASIL' ? `A busca pelo nome no diário nacional falhou (${c.erro}): processos achados só pelo nome podem estar faltando.` : `A consulta ${como} no ${c.tribunal} falhou (${c.erro}): processos desse tribunal podem estar faltando.`)
       if (c.tribunal === 'CNIA') {
         if (c.certidao?.consta) alerta('judicial', 'improbidade', `Consta registro no cadastro de condenações por improbidade e inelegibilidade do CNJ${c.quantidade ? ` (${c.quantidade})` : ''}: ler a certidão.`)
       } else if (c.tribunal === 'TCU') {
         const NOMES = { inabilitados: 'inabilitados para função pública', inidoneos: 'licitantes inidôneos', contasIrregulares: 'contas julgadas irregulares', finsEleitorais: 'contas irregulares com implicação eleitoral' }
         if (c.certidao?.consta) alerta('judicial', 'sancao_tcu', `Consta registro no TCU (${(c.certidao.listas ?? []).map(l => (Object.hasOwn(NOMES, l) ? NOMES[l] : l)).join('; ') || 'lista não informada'}): conferir o acórdão no site do TCU.`)
       } else if (c.certidao?.consta) {
-        const listaPeloNome = (cobertura || []).some(o => o.tribunal === c.tribunal && o.meio === 'nome' && o.situacao === 'ok')
+        const listaPeloNome = (cobertura || []).some(o => [c.tribunal, 'BRASIL'].includes(o.tribunal) && o.meio === 'nome' && o.situacao === 'ok')
         alerta('judicial', 'acao_trabalhista', `A certidão do ${c.tribunal} é positiva: consta ação trabalhista. ${listaPeloNome ? 'A lista abaixo veio da busca pelo nome e pode não estar completa' : 'A lista não é obtida pelo CPF'}; ler a certidão e conferir com o titular.`)
       }
     }

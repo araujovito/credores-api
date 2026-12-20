@@ -172,6 +172,10 @@ Um fornecedor que recebe CPF age como **operador** de dados pessoais: o contrato
 
 Copie o padrão de `test/api.test.js`: suba um servidor HTTP falso que responda como o fornecedor e confira tradução, paginação, tempo limite e documentos sem gastar créditos.
 
+## Busca pelo nome no país inteiro (20/12/2026)
+
+O diário nacional (DJEN) aceita a busca por `nomeParte` **sem** `siglaTribunal`: conferido na API real, uma consulta devolveu publicações de dois tribunais. `PROCESSOS_RJ_DJEN=BRASIL` usa isso: uma requisição por grafia do nome cobre todos os tribunais que publicam no diário, em vez de uma por tribunal (o limite é de 20 requisições por janela). O que isso **não** dá: processo sem publicação no diário (sistemas antigos, processos anteriores à adesão do tribunal, segredo de justiça) e processos em que o nome da parte está grafado de outro jeito. A busca pelo CPF continua restrita aos tribunais que a Infosimples atende (TJRJ e TRF2 eproc).
+
 ## Fontes que ainda faltam (pesquisa de 20/12/2026)
 
 Levantamento em documentação e páginas públicas, sem criar contas nem testar com CPF. "Não verificado" = a página não abriu ou a informação não é publicada.
