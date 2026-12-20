@@ -1,4 +1,5 @@
 'use strict'
+const { sha256 } = require('./cripto')
 // DJEN — Diário de Justiça Eletrônico Nacional (CNJ), API pública de
 // comunicações processuais: https://comunicaapi.pje.jus.br/swagger/djen.yml
 //
@@ -22,6 +23,8 @@ const { ErroFonte } = require('./fornecedores/contrato')
 const { chaveNome } = require('./cpf')
 
 const POLOS = { A: 'Autor', P: 'Réu' }
+// O polo vem de terceiros: só vale chave própria da tabela ("constructor" não é polo).
+const poloDe = p => (typeof p === 'string' && Object.hasOwn(POLOS, p) ? POLOS[p] : 'Não identificado')
 const texto = (v, max = 300) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined)
 
 function exigirTribunaisPermitidos(lista) {
@@ -61,7 +64,7 @@ function limparTexto(bruto) {
     }
     const acento = e.match(/^([a-z])(acute|grave|circ|tilde|cedil|uml)$/i)
     if (acento) return (acento[1] + ACENTOS[acento[2].toLowerCase()]).normalize('NFC')
-    return ENTIDADES[e.toLowerCase()] ?? tudo
+    return Object.hasOwn(ENTIDADES, e.toLowerCase()) ? ENTIDADES[e.toLowerCase()] : tudo
   })
   // Controles, marcas de direção de texto e o que sobrar com cara de tag (vindo de entidade).
   s = s.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069\u00a0]/g, ' ').replace(/<(?=[a-zA-Z/!?])/g, '‹')
@@ -104,7 +107,7 @@ function criarDjen(env = {}) {
         processos.set(numero, {
           numeroCnj: numero,
           tribunal,
-          polo: POLOS[meu.polo] || 'Não identificado',
+          polo: poloDe(meu.polo),
           ...(texto(item.nomeClasse) ? { classe: texto(item.nomeClasse) } : {}),
           ...(texto(item.nomeOrgao) ? { orgao: texto(item.nomeOrgao) } : {}),
           parteNome: texto(meu.nome),
@@ -127,6 +130,11 @@ function criarDjen(env = {}) {
   // número a consulta vale também para a Justiça do Trabalho (Res. CNJ
   // 121/2010, art. 4º, § 1º, II: número, advogado ou OAB). Só existe o que foi
   // publicado no diário; petições e documentos não aparecem aqui.
+  // Identificador estável da comunicação: o do próprio DJEN; sem ele, o texto bruto.
+  // Não depende de como o texto é limpo, cortado ou ocultado aqui.
+  const identificador = i => String(i.id ?? i.hash ?? `${i.data_disponibilizacao}|${i.tipoDocumento}|${String(i.texto ?? '').length}|${String(i.texto ?? '').slice(0, 200)}`)
+  const chaveEstavel = i => `p2|${sha256(identificador(i)).toString('hex').slice(0, 24)}`
+
   async function publicacoesDoProcesso(digitos, { signal, maximo = 5, maxCaracteres = 6000, cpf, nomes = [] } = {}) {
     if (!/^\d{20}$/.test(digitos)) throw new ErroFonte('numero_invalido')
     // Processo longo passa de 100 publicações: lê até maxPaginas páginas (as
@@ -143,7 +151,7 @@ function criarDjen(env = {}) {
       // Página repetida (servidor que ignora a paginação) não conta duas vezes.
       let novos = 0
       for (const i of j.items) {
-        const chave = i && typeof i === 'object' ? String(i.id ?? i.hash ?? `${i.data_disponibilizacao}|${i.tipoDocumento}|${String(i.texto ?? '').length}|${String(i.texto ?? '').slice(0, 200)}`) : null
+        const chave = i && typeof i === 'object' ? identificador(i) : null
         if (chave === null || vistos.has(chave)) continue
         vistos.add(chave); brutos.push(i); novos++
       }
@@ -159,7 +167,7 @@ function criarDjen(env = {}) {
     for (const i of itens) {
       for (const d of Array.isArray(i.destinatarios) ? i.destinatarios : []) {
         const nome = texto(d?.nome, 200)
-        if (nome && !partes.has(chaveNome(nome) + d.polo)) partes.set(chaveNome(nome) + d.polo, { nome, polo: POLOS[d.polo] || 'Não identificado' })
+        if (nome && !partes.has(chaveNome(nome) + d.polo)) partes.set(chaveNome(nome) + d.polo, { nome, polo: poloDe(d.polo) })
       }
     }
     // Advogados intimados (o DJEN não diz de qual parte): servem para ligar processos da mesma pessoa.
@@ -176,6 +184,8 @@ function criarDjen(env = {}) {
     return {
       total: itens.length,
       ...(completo ? {} : { totalParcial: true }),
+      // Chaves de todas as publicações lidas (para o monitoramento saber o que é novo, mesmo sem guardar o texto).
+      chaves: itens.map(chaveEstavel),
       // Conferência de identidade em TODAS as publicações, não só nas guardadas; do texto fica só o resultado.
       ...(cpf ? sinaisNoTexto(textos, cpf, nomes) : {}),
       advogados: [...advogados.values()].slice(0, 15),
@@ -184,6 +194,7 @@ function criarDjen(env = {}) {
         // No texto guardado, CPF de terceiro é ocultado.
         const t = cpf ? ocultarCpfsDeTerceiros(textos[n], cpf) : textos[n]
         return {
+          chave: chaveEstavel(i),
           data: texto(i.data_disponibilizacao, 10) ?? null,
           tipo: texto(i.tipoComunicacao, 60) ?? null,
           documento: texto(i.tipoDocumento, 60) ?? null,

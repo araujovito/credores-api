@@ -500,15 +500,17 @@ test('identidade (revisão da rodada 1): confirmado não se descarta, descarte v
 test('monitoramento: publicação nova no diário vira novidade com o texto; falha do DJEN não derruba a verificação', async () => {
   const dj = datajudFalso()
   dj.movimentos.set(POR_CPF, [mov('2025-01-10T10:00:00.000Z', 'Distribuição')])
-  let pubs = [{ data: '2026-11-01', documento: 'Despacho', orgao: '1ª Vara', texto: 'Cite-se.' }]
-  let falha = null
-  const djen = { publicacoesDoProcesso: async () => { if (falha) throw new ErroFonte(falha); return { total: pubs.length, partes: [], advogados: [], publicacoes: pubs } } }
+  // Como o leitor real: cada publicação tem chave estável (id do diário); o texto só vem das "maximo" mais recentes.
+  let pubs = [{ id: 1, data: '2026-11-01', documento: 'Despacho', orgao: '1ª Vara', texto: 'Cite-se.' }]
+  let falha = null, chamadasDjen = 0
+  const djen = { publicacoesDoProcesso: async (_n, { maximo }) => { chamadasDjen++; if (falha) throw new ErroFonte(falha)
+    return { total: pubs.length, partes: [], advogados: [], chaves: pubs.map(x => `p2|${x.id}`), publicacoes: pubs.slice(0, maximo).map(({ id, ...x }) => ({ chave: `p2|${id}`, ...x })) } } }
   const ctx = montar({ datajud: dj, djen, env: { PUBLICACOES_DJEN: 'ativado' }, fornecedores: {} })
   const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
   const [m] = ctx.servico.incluirMonitoramento('op1', aut.id, { numeros: [POR_CPF] }).incluidos
   let v = await ctx.servico.verificarMonitoramento('sistema')
   assert.equal(v.comNovidade, 0, 'primeira verificação: linha de base, também das publicações')
-  pubs = [{ data: '2026-12-15', documento: 'Sentença', orgao: '1ª Vara', texto: 'JULGO PROCEDENTE o pedido.' }, ...pubs]
+  pubs = [{ id: 2, data: '2026-12-15', documento: 'Sentença', orgao: '1ª Vara', texto: 'JULGO PROCEDENTE o pedido.' }, ...pubs]
   ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
   assert.equal(v.comNovidade, 1)
   const novidade = ctx.servico.obterMonitorado('op1', m.id).novidades[0]
@@ -517,15 +519,38 @@ test('monitoramento: publicação nova no diário vira novidade com o texto; fal
   // DJEN fora do ar: a verificação segue pelo DataJud e nada vira novidade falsa quando ele volta.
   falha = 'http_503'
   ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
-  assert.deepEqual([v.verificados, v.falhas, v.comNovidade], [1, 0, 0])
+  assert.deepEqual([v.verificados, v.falhas, v.falhasPublicacoes, v.comNovidade], [1, 0, 1, 0])
+  assert.equal(ctx.db.prepare('select ultimo_erro e from monitorados where id = ?').get(m.id).e, 'publicacoes:http_503', 'a falha do diário fica visível')
   falha = null
   ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
   assert.equal(v.comNovidade, 0)
+  assert.equal(ctx.db.prepare('select ultimo_erro e from monitorados where id = ?').get(m.id).e, null)
+  // A mesma publicação com o texto corrigido no diário (mesmo id) não é novidade.
+  pubs = pubs.map(x => (x.id === 2 ? { ...x, texto: 'JULGO PROCEDENTE o pedido formulado.' } : x))
+  ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
+  assert.equal(v.comNovidade, 0)
+  // Sete novas de uma vez, com texto guardado só das 5 mais recentes: as outras duas são avisadas, não perdidas;
+  // e a mesma decisão em duas comunicações conta uma vez.
+  pubs = [...[9, 8, 7, 6, 5, 4, 3].map(id => ({ id, data: `2026-12-${10 + id}`, documento: 'Despacho', orgao: '1ª Vara', texto: id === 8 ? 'Despacho 9' : `Despacho ${id}` })).map(x => (x.id === 8 ? { ...x, data: '2026-12-19' } : x)), ...pubs]
+  ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
+  assert.equal(v.comNovidade, 1)
+  const varias = ctx.servico.obterMonitorado('op1', m.id).novidades[0].movimentos
+  assert.deepEqual(varias.map(x => x.texto), ['Despacho 9', 'Despacho 7', 'Despacho 6', 'Despacho 5', 'Mais 2 publicação(ões) nova(s) no diário, sem o texto guardado aqui: consultar o processo.'])
+  ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
+  assert.equal(v.comNovidade, 0, 'as avisadas sem texto não voltam')
+  // Diário no limite: uma chamada só no ciclo, mesmo com mais de um acompanhado.
+  ctx.servico.incluirMonitoramento('op1', aut.id, { numeros: [OUTRO] })
+  await ctx.servico.verificarMonitoramento('sistema')
+  falha = 'limite_fornecedor'; chamadasDjen = 0
+  ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
+  assert.deepEqual([v.verificados, v.falhasPublicacoes, chamadasDjen], [2, 1, 1])
+  falha = null
+  ctx.avancarDias(8); await ctx.servico.verificarMonitoramento('sistema')
   // Acompanhamento que já existia antes de as publicações serem ligadas: a primeira leitura é só linha de base.
   const estado = ctx.db.prepare('select estado from monitorados where id = ?').get(m.id).estado
   const { decifrarJson, cifrarJson } = require('../src/cripto')
-  const { comPublicacoes, ...antigo } = decifrarJson(ctx.config.chaveCifra, estado, `monitorado:${m.id}:estado`)
-  ctx.db.prepare('update monitorados set estado = ? where id = ?').run(cifrarJson(ctx.config.chaveCifra, { ...antigo, chaves: antigo.chaves.filter(k => !k.startsWith('pub|')) }, `monitorado:${m.id}:estado`), m.id)
+  const { comPublicacoes, chavesPub, ...antigo } = decifrarJson(ctx.config.chaveCifra, estado, `monitorado:${m.id}:estado`)
+  ctx.db.prepare('update monitorados set estado = ? where id = ?').run(cifrarJson(ctx.config.chaveCifra, { ...antigo, chaves: antigo.chaves.filter(k => !k.startsWith('pub|') && !k.startsWith('p2|')) }, `monitorado:${m.id}:estado`), m.id)
   ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
   assert.equal(v.comNovidade, 0)
 })

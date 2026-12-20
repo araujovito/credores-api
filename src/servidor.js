@@ -65,7 +65,7 @@ function lerCorpo(req, limite) {
     req.on('data', parte => {
       tamanho += parte.length
       if (tamanho <= limite) partes.push(parte)
-      else if (tamanho > limite * 4) req.destroy() // descarta o excesso; corta só abuso evidente
+      else if (tamanho > limite * 4) { req.destroy(); falhar(grande()) } // descarta o excesso; corta só abuso evidente
     })
     req.on('end', () => {
       if (tamanho > limite) return falhar(grande())
@@ -85,7 +85,9 @@ function criarServidor({ servico, config, log = console }) {
     res.setHeader('cache-control', 'no-store')
     res.setHeader('x-content-type-options', 'nosniff')
     res.setHeader('x-requisicao', idRequisicao)
-    const url = new URL(req.url, 'http://local')
+    // Alvo malformado ("GET //") faz o construtor lançar: responde 400 em vez de derrubar o processo.
+    let url
+    try { url = new URL(req.url, 'http://local') } catch { return responderJson(res, 400, { erro: { codigo: 'url_invalida', mensagem: 'Endereço da requisição inválido.' } }) }
     let operador = '-'
     // Número de processo na URL não vai para o log (ligado a um titular, é dado pessoal).
     // Caminho que não é rota conhecida também não vai inteiro: pode ser um CPF digitado na URL por engano.

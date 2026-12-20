@@ -317,3 +317,31 @@ test('identidade (rodada 2): contextos em que o CPF depois do nome é de outra p
   s(('***.444.777-** ' + 'A MARINA EXEMPLO '.repeat(3)).repeat(4000))
   assert.ok(Date.now() - inicio < 1500)
 })
+
+test('identidade (rodada 3): qualificações comuns em decisões; formatos de CPF de terceiro que precisam ser ocultados', () => {
+  const { sinaisNoTexto, ocultarCpfsDeTerceiros } = require('../src/identidade')
+  const cpf = '52998224725'
+  const em = (c, t) => t.replace('#', c)
+  const trechos = ['EXECUTADO: MARINA EXEMPLO - CPF: #', 'Cite-se a executada MARINA EXEMPLO, CPF nº #, no endereço', 'MARINA EXEMPLO, inscrita no CPF/MF sob o n.º #, ajuizou', 'proposta em face de MARINA EXEMPLO (CPF #)',
+    'movida por BANCO UM S.A. em desfavor de MARINA EXEMPLO, CPF #', 'Intime-se MARINA EXEMPLO, CPF #, para pagar', 'RÉU: MARINA EXEMPLO CPF/CNPJ: #', 'MARINA EXEMPLO, inscrito(a) no CPF sob o nº #, fica intimado(a)',
+    'MARINA EXEMPLO, C.P.F. nº #', 'o devedor MARINA EXEMPLO, já qualificado nos autos, CPF #, deixou', 'Parte: MARINA EXEMPLO\nCPF: #', 'MARINA EXEMPLO, portadora do CPF de nº #', 'expeça-se mandado de penhora de bens de MARINA EXEMPLO (CPF #)']
+  for (const t of trechos) {
+    for (const [meu, outro] of [['529.982.247-25', '111.444.777-35'], ['52998224725', '11144477735'], ['529.982.247–25', '111.444.777–35']]) {
+      assert.equal(sinaisNoTexto([em(meu, t)], cpf, ['Marina Exemplo']).cpfNoTexto, 'completo', em(meu, t))
+      assert.equal(sinaisNoTexto([em(outro, t)], cpf, ['Marina Exemplo']).outroCpfJuntoAoNome, true, em(outro, t))
+    }
+  }
+  // O CPF não é da pessoa com o nome do titular: nenhum indício.
+  for (const t of ['MARINA EXEMPLO e JOAO TERCEIRO, CPF 111.444.777-35', 'ANA MARINA EXEMPLO, CPF 111.444.777-35', 'MARINA EXEMPLO DA SILVA, CPF 111.444.777-35', 'Nome: MARINA EXEMPLO. CPF: 111.444.777-35.',
+    'MARINA EXEMPLO, representada por sua advogada Dra. FULANA DE TAL, CPF 111.444.777-35', 'MARINA EXEMPLO x BANCO UM S.A., CNPJ 12.345.678/0001-90', 'MARINA EXEMPLO, telefone 21 99999-8888, protocolo 11144477735']) {
+    assert.equal(sinaisNoTexto([t], cpf, ['Marina Exemplo']).outroCpfJuntoAoNome, false, t)
+  }
+  for (const t of ['CPF nº 11144477735', 'CPF/MF 11144477735', 'inscrito no CPF sob o nº 11144477735', 'CPF do executado: 11144477735', '111.444.777–35', '111. 444. 777-35', '111,444,777-35', '111.444.777.35', '111-444-777-35']) {
+    assert.ok(ocultarCpfsDeTerceiros(t, cpf).endsWith('[CPF omitido]'), t)
+  }
+  assert.equal(ocultarCpfsDeTerceiros('529.982.247-25/111.444.777-35', cpf), '529.982.247-25/[CPF omitido]')
+  // O que não é CPF fica como está.
+  for (const t of ['proc 0001234-38.2025.8.19.0001', 'CNPJ 12.345.678/0001-90', 'R$ 111.444.777,35', 'R$ 1.111.444.777,35', 'tel 21 99999-8888', 'protocolo 11144477735', '50011115220258190001', 'CPF 529.982.247-25']) {
+    assert.equal(ocultarCpfsDeTerceiros(t, cpf), t)
+  }
+})

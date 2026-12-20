@@ -17,10 +17,14 @@ const { normalizarCpf, chaveNome } = require('./cpf')
 const semAcento = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
 const soDigitos = n => String(n ?? '').replace(/\D/g, '')
 
-// CPF em quatro grupos (3-3-3-2), com ponto, espaço, barra ou hífen entre eles,
-// ou colado. Cada grupo pode vir mascarado (***, XXX, ###). Não começa no meio
-// de um número maior (processo, protocolo).
-const RE_CPF = /(?<![\d*X#])(?<![\d*X#][.\-/])(\d{3}|[*X#]{3})[. ]?(\d{3}|[*X#]{3})[. ]?(\d{3}|[*X#]{3})(?: ?[-/] ?| )?(\d{2}|[*X#]{2})(?![\d*X#])/g
+// CPF em quatro grupos (3-3-3-2), com ponto, vírgula, espaço, barra, hífen ou
+// travessão entre eles, ou colado. Cada grupo pode vir mascarado (***, XXX, ###).
+// Não começa nem termina no meio de um número maior (processo, protocolo, valor).
+const G = '(\\d{3}|[*X#]{3})'
+const RE_CPF = new RegExp(`(?<!\\d)(?<!\\d\\.)${G}(?:\\. ?|[ ,-])?${G}(?:\\. ?|[ ,-])?${G}(?: ?[-/.\\u2013\\u2014] ?| )?(\\d{2}|[*X#]{2})(?!\\d)`, 'g')
+// O número vale como CPF se vier pontuado ou rotulado ("CPF nº", "CPF/MF", "C.P.F.", "CPF do executado:").
+const ROTULO = /C\.?P\.?F\b[^0-9]{0,30}$/
+const CONTEXTO = 40
 const DISTANCIA = 60
 // Entre o nome e o CPF só pode haver uma fórmula de qualificação ("inscrita no
 // CPF sob o nº", "portador do CPF/MF nº") ou pontuação. Outra palavra (outro
@@ -31,15 +35,15 @@ function ligado(entre) {
   const antes = i < 0 ? entre : entre.slice(0, i), depois = i < 0 ? '' : entre.slice(i + 3)
   if (/[.;]/.test(antes)) return false
   const palavras = t => t.split(/[^A-Z0-9]+/).filter(Boolean)
-  if (!/^((INSCRITO|INSCRITA) NO|(PORTADOR|PORTADORA) DO|TITULAR DO)?$/.test(palavras(antes).join(' '))) return false
-  return palavras(depois).every(p => ['MF', 'SOB', 'O', 'N', 'NO', 'NUMERO', 'DE'].includes(p))
+  if (!/^((INSCRITO|INSCRITA)( A)? NO|(PORTADOR|PORTADORA)( A)? DO|TITULAR DO|JA QUALIFICAD[OA]( A)?( NOS AUTOS)?)?$/.test(palavras(antes).join(' '))) return false
+  return palavras(depois).every(p => ['MF', 'CNPJ', 'SOB', 'O', 'N', 'NO', 'NUMERO', 'DE'].includes(p))
 }
 // Palavra colada antes do nome. Papel processual ("RÉU FULANO", "em face de
 // FULANO") não muda de quem é o nome; qualquer outra faz dele parte de um nome
 // maior ("ANA FULANA") ou o liga a outra pessoa ("filho de FULANO, CPF...").
 const PAPEIS = new Set(('AUTOR AUTORA REU RE EXEQUENTE EXECUTADO EXECUTADA REQUERENTE REQUERIDO REQUERIDA RECLAMANTE RECLAMADO RECLAMADA IMPETRANTE IMPETRADO IMPETRADA ' +
   'APELANTE APELADO APELADA AGRAVANTE AGRAVADO AGRAVADA EMBARGANTE EMBARGADO EMBARGADA RECORRENTE RECORRIDO RECORRIDA INTERESSADO INTERESSADA PARTE DEVEDOR DEVEDORA ' +
-  'CREDOR CREDORA INTIMADO INTIMADA SR SRA SENHOR SENHORA FACE CONTRA').split(' '))
+  'CREDOR CREDORA INTIMADO INTIMADA SR SRA SENHOR SENHORA FACE CONTRA DESFAVOR BENS TITULARIDADE NOME SE').split(' '))
 const PARTICULAS = new Set(['DE', 'DA', 'DO', 'POR', 'A', 'O', 'AO', 'PARA'])
 function nomeIsolado(t, inicio) {
   const antes = t.slice(Math.max(0, inicio - 60), inicio)
@@ -61,7 +65,7 @@ function compararCpf(grupos, cpf, original, antes) {
     // Onze dígitos sem pontuação e sem "CPF" antes podem ser telefone, conta ou
     // protocolo (1 em 100 números ao acaso tem dígito verificador de CPF): não
     // contam, nem a favor nem contra.
-    const marcado = /[.\-/]/.test(original) || /CPF[^A-Z0-9]{0,12}$/.test(antes)
+    const marcado = /[.\-/\u2013\u2014]/.test(original) || ROTULO.test(antes)
     if (!marcado) return null
     return d === cpf ? 'completo' : normalizarCpf(d) ? 'outro' : null
   }
@@ -81,10 +85,10 @@ function sinaisNoTexto(textos, cpf, nomes) {
   let completo = false, parcial = false, outro = false
   const padroes = [...new Map(nomes.map(n => [chaveNome(n), padraoDoNome(n)])).values()].filter(Boolean)
   for (const bruto of textos) {
-    const t = semAcento(bruto)
+    const t = semAcento(bruto).replace(/C\.P\.F\.?/g, 'CPF')
     const achados = []
     for (const m of t.matchAll(RE_CPF)) {
-      const tipo = compararCpf([m[1], m[2], m[3], m[4]], cpf, m[0], t.slice(Math.max(0, m.index - 16), m.index))
+      const tipo = compararCpf([m[1], m[2], m[3], m[4]], cpf, m[0], t.slice(Math.max(0, m.index - CONTEXTO), m.index))
       if (!tipo) continue
       if (tipo === 'completo') completo = true
       if (tipo === 'parcial') parcial = true
@@ -109,7 +113,7 @@ function sinaisNoTexto(textos, cpf, nomes) {
 // terceiro e não precisa ficar.
 function ocultarCpfsDeTerceiros(texto, cpf) {
   return String(texto ?? '').replace(RE_CPF, (m, a, b, c, d, pos, tudo) => {
-    const tipo = compararCpf([a, b, c, d], cpf, m, tudo.slice(Math.max(0, pos - 16), pos).toUpperCase())
+    const tipo = compararCpf([a, b, c, d], cpf, m, tudo.slice(Math.max(0, pos - CONTEXTO), pos).toUpperCase())
     return tipo === 'outro' && /^\d/.test(a) && /^\d/.test(d) ? '[CPF omitido]' : m
   })
 }

@@ -184,3 +184,19 @@ test('log de acesso: caminho que não é rota conhecida não é gravado (pode se
     assert.ok(tudo.includes('(rota inexistente) 404') && tudo.includes('/v1/fontes 200') && tudo.includes('/v1/processos/…'))
   } finally { await fechar(servidor) }
 })
+
+test('servidor: alvo de requisição malformado responde 400 e não derruba o processo', async () => {
+  const net = require('node:net')
+  const { config, servico } = montar()
+  const servidor = criarServidor({ servico, config, log: {} })
+  const base = new URL(await ouvir(servidor))
+  const cru = alvo => new Promise((ok, falhar) => {
+    const c = net.connect(Number(base.port), base.hostname, () => c.write(`GET ${alvo} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`))
+    let r = ''
+    c.on('data', d => { r += d }); c.on('end', () => ok(r)); c.on('error', falhar)
+  })
+  try {
+    for (const alvo of ['//', 'http://[', '//x:99999/']) assert.match(await cru(alvo), /^HTTP\/1\.1 400 /, alvo)
+    assert.equal((await fetch(`${base.origin}/saude`)).status, 200, 'o servidor continua de pé')
+  } finally { await fechar(servidor) }
+})
