@@ -401,3 +401,18 @@ test('identidade (rodada 6): listas de CPFs, rótulos por extenso, ponto faltand
   oculta(`CPFs: ${'11144477735, '.repeat(15000)}`); s('CPF '.repeat(50000))
   assert.ok(Date.now() - inicio < 3000, `levou ${Date.now() - inicio} ms`)
 })
+
+test('identidade (rodada 7): lista com barras não torna a busca do rótulo exponencial; conta depois de ponto não é CPF', () => {
+  const { sinaisNoTexto, ocultarCpfsDeTerceiros } = require('../src/identidade')
+  const TIT = '52998224725', NOMES = ['Marina Exemplo']
+  const inicio = Date.now()
+  const barras = n => Array.from({ length: n }, (_, i) => String(10 + (i % 80))).join('/')
+  for (const t of [`CPF 111.444.777-35, ${barras(230)} e telefone 21999998888`, `JOAO TERCEIRO, CPF ${Array(340).fill('1').join('/')} protocolo 11144477735.`, `CPF ${'1 '.repeat(340)}11144477735`, `CPFs: ${'111.444.777-35 (a) / '.repeat(30)}11144477735`]) {
+    sinaisNoTexto([t], TIT, NOMES); ocultarCpfsDeTerceiros(t, TIT)
+  }
+  assert.ok(Date.now() - inicio < 1500, `levou ${Date.now() - inicio} ms`)
+  assert.equal(sinaisNoTexto(['CPF não cadastrado. Conta 52998224725'], TIT, NOMES).cpfNoTexto, null)
+  assert.equal(sinaisNoTexto(['CPF do titular da conta: 52998224725'], TIT, NOMES).cpfNoTexto, 'completo')
+  assert.equal(sinaisNoTexto(['CPFN 52998224725'], TIT, NOMES).cpfNoTexto, null)
+  assert.ok(ocultarCpfsDeTerceiros('CPF: 111.444.777-35, 21 99999-8888 e 39053344705', TIT).includes('39053344705'), 'telefone no meio quebra a lista')
+})

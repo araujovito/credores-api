@@ -30,8 +30,10 @@ const RE_HIFEN = new RegExp(`[${H}]`, 'g'), RE_TEM_PONTUACAO = new RegExp(`[./${
 // "CPFs: … e …"). O rótulo não vale quando entre ele e o número aparece outro tipo de dado (telefone, RG...).
 // Rótulo: "CPF", "CPFs", "C.P.F.", "CIC" ou "Cadastro de Pessoas Físicas"; depois dele pode vir uma lista
 // ("CPFs: … (João), … / … e …"), em que todos os itens herdam o rótulo.
-const RE_ROTULO = /(?:C\.?P\.?FS?|\bCIC|CADASTRO\s+DE\s+PESSOAS\s+F.SICAS)(?![A-MO-Z])([^0-9]{0,60}(?:\d[\d.\-\/ \u2010-\u2015]{9,15}\d(?:\s*\([^)]{0,40}\))?\s*(?:,|;|\/|E)\s*){0,30})$/
-const RE_OUTRO_DADO = /\b(TELEFONE|TEL|CELULAR|FONE|WHATSAPP|RG|CNH|PIS|NIT|PROTOCOLO|CONTA\s+(?:CORRENTE|N|NO|NUMERO|N.MERO|BANC.RIA|POUPAN.A)|RENAVAM|MATR.CULA|GUIA|N.O INFORMAD[OA])\b/
+// Cada item da lista tem a forma fixa de um CPF: uma classe solta de dígitos e separadores aqui tornava a
+// busca exponencial (uma publicação com "10/11/12/..." depois de "CPF" travava o serviço).
+const RE_ROTULO = /(?:C\.?P\.?FS?|\bCIC|CADASTRO\s+DE\s+PESSOAS\s+F.SICAS)(?![A-MO-Z]|N[^\u00ba\u00b0.])([^0-9]{0,60}(?:\d{3}[. ]?\d{3}[. ]?\d{3} ?[-\/\u2010-\u2015]? ?\d{2}(?:\s*\([^)]{0,40}\))?\s*(?:,|;|\/|E)\s*){0,30})$/
+const RE_OUTRO_DADO = /\b(TELEFONE|TEL|CELULAR|FONE|WHATSAPP|RG|CNH|PIS|NIT|PROTOCOLO|CONTA[\s-]+(?:CORRENTE|N|NO|NUMERO|N.MERO|BANC.RIA|POUPAN.A)|RENAVAM|MATR.CULA|GUIA|N.O INFORMAD[OA])\b|[.;]\s+[^.;]*\bCONTA\b[^A-Z0-9]*$/
 const rotulado = antes => { const m = RE_ROTULO.exec(antes); return Boolean(m) && !RE_OUTRO_DADO.test(m[1]) }
 const CONTEXTO = 700
 const DISTANCIA = 60
