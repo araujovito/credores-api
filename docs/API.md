@@ -206,6 +206,7 @@ Montado automaticamente com o que a análise já guarda (nada é buscado a mais 
 - `desfecho.base`: `publicacao` (texto do diário, com `trecho`) ou `andamento` (nome do último andamento do DataJud, sem trecho).
 - **É estimativa** por expressões usuais de sentença; vale a decisão mais recente entre as guardadas (`PUBLICACOES_MAX_POR_PROCESSO`). Sem `PUBLICACOES_DJEN`, o desfecho só sai pelo andamento.
 - No acesso do titular, o resumo de processo não confirmado é omitido (traz o nome da outra parte).
+- `resumo.judicial.panorama`: os processos em números e numa frase (`texto`): `total`, `comoAutor`, `comoReu`, `emAndamento`, `encerrados`, `semSituacao`, `identidadeAConferir`, `desfechos` (contagem por tipo), `contraOTitular`, `aFavorDoTitular`. Aparece no topo do relatório.
 
 **Relatório para leitura** — `GET /v1/analises/{id}/relatorio`
 

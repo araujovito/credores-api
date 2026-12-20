@@ -393,6 +393,31 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   // Reavalia a identidade de cada processo (src/identidade.js) com o que há no
   // resultado e refaz resumo e alertas: um processo confirmado deixa de pedir
   // conferência; um provável homônimo ganha alerta próprio.
+  function panoramaDosProcessos(lista, enriquecidos) {
+    const porDigitos = new Map(Object.entries(enriquecidos ?? {}).map(([n, v]) => [soDigitos(n), v]))
+    const unicos = [...new Map(lista.map(p => [soDigitos(p.numeroCnj), p])).values()]
+    const p = { total: unicos.length, comoAutor: 0, comoReu: 0, emAndamento: 0, encerrados: 0, semSituacao: 0, identidadeAConferir: 0, desfechos: {}, contraOTitular: 0, aFavorDoTitular: 0 }
+    for (const proc of unicos) {
+      const v = porDigitos.get(soDigitos(proc.numeroCnj)) ?? {}
+      if (proc.polo === 'Autor') p.comoAutor++
+      if (proc.polo === 'Réu') p.comoReu++
+      if (v.situacao === 'ativo') p.emAndamento++; else if (v.situacao === 'encerrado') p.encerrados++; else p.semSituacao++
+      if (v.identidade && v.identidade.conclusao !== 'confirmado') p.identidadeAConferir++
+      const d = v.resumo?.desfecho
+      if (d) {
+        p.desfechos[d.tipo] = (p.desfechos[d.tipo] ?? 0) + 1
+        if (d.paraOTitular === 'desfavoravel') p.contraOTitular++
+        if (d.paraOTitular === 'favoravel') p.aFavorDoTitular++
+      }
+    }
+    const n = (q, um, varios) => `${q} ${q === 1 ? um : varios}`
+    const frases = [`${n(p.total, 'processo', 'processos')}: ${p.comoReu} como réu, ${p.comoAutor} como autor${p.total - p.comoReu - p.comoAutor ? `, ${p.total - p.comoReu - p.comoAutor} em outra posição` : ''}`,
+      `${p.emAndamento} em andamento, ${n(p.encerrados, 'encerrado', 'encerrados')}${p.semSituacao ? `, ${p.semSituacao} sem situação estimada` : ''}`]
+    if (p.contraOTitular || p.aFavorDoTitular) frases.push(`desfecho estimado contra o titular em ${p.contraOTitular} e a favor em ${p.aFavorDoTitular}`)
+    if (p.identidadeAConferir) frases.push(`${p.identidadeAConferir} com identidade ainda a conferir (podem ser de homônimo)`)
+    return { ...p, texto: p.total ? frases.join('; ') + '.' : 'Nenhum processo encontrado nas buscas feitas.' }
+  }
+
   function comIdentidades(id, r) {
     if (r.fontes?.judicial?.situacao !== 'ok') return r
     const titular = titularDaAnalise(id, r)
@@ -406,6 +431,8 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       return [n, daLista.has(d) ? { ...comIdentidade, resumo: resumirProcessoEmTexto(daLista.get(d), v, titular.nomes) } : comIdentidade]
     })) }
     const { resumo, alertas } = consolidar(r.fontes, titular.nome, identidades)
+    // Panorama: os processos em uma frase, para quem lê só o topo do relatório.
+    if (andamentos && resumo.judicial) resumo.judicial.panorama = panoramaDosProcessos(r.fontes.judicial.dados.processos, andamentos.processos)
     return { ...r, ...(andamentos ? { andamentos } : {}), resumo, alertas }
   }
 

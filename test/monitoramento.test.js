@@ -666,6 +666,10 @@ test('identidade (rodada 3): descarte sem conferência só com declaração expl
   const depois = decidir([{ numero: N(1), decisao: 'homonimo', semConferencia: true }, { numero: N(2), decisao: 'homonimo', semConferencia: true }])
   assert.equal(depois.resumo.judicial.quantidade, 1)
   assert.deepEqual(depois.decisoesIdentidade.at(-1).itens.map(i => i.semConferencia), [true, true])
+  // Panorama e resumo por processo acompanham o que restou.
+  assert.equal(depois.resumo.judicial.panorama.total, 1)
+  assert.match(depois.resumo.judicial.panorama.texto, /^1 processo: 1 como réu, 0 como autor; /)
+  assert.match(Object.values(depois.andamentos.processos)[0].resumo.texto, /^Cobrança.*O titular é quem está sendo processado \(réu\)/)
   assert.equal(ctx.db.prepare("select count(*) n from auditoria where acao = 'analise.identidade_decidida' and alvo = ? and detalhe like '%semConferencia%'").get(a.id).n, 2)
   // Na outra análise: uma entrada só para o lote, e as decisões anteriores continuam lá.
   const outra = ctx.servico.obterAnalise('op1', b.id)

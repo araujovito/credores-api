@@ -120,6 +120,7 @@ ${a.revisaoAnterior && a.revisao?.situacao === 'pendente' ? `<p class="meta">A r
 
 ${fontes ? `<h2>Fontes consultadas</h2><table>${fontes}</table>` : ''}
 
+${j?.panorama?.texto ? `<h2>Processos em resumo</h2><p class="resumo">${esc(j.panorama.texto)}</p>` : ''}
 ${j ? `<p class="meta">${j.quantidade} processo(s)${aConferir ? `, ${aConferir} com identidade a conferir` : ''}${a.homonimosDescartados ? `; ${a.homonimosDescartados} descartado(s) como de homônimo` : ''}.${a.andamentos ? ` Andamentos: ${esc({ pendente: 'busca em andamento', concluido: 'completos', parcial: 'parciais (repetir a busca)', interrompido: 'busca interrompida (repetir)' }[a.andamentos.situacao] ?? a.andamentos.situacao)}.` : ''}${j.completo ? '' : ' A lista pode estar incompleta.'}</p>` : ''}
 ${j ? grupo('Processos em que o titular é réu', j.reu) + grupo('Processos em que o titular é autor', j.autor) + grupo('Outros processos', j.outros) : ''}
 ${cobertura ? `<h2>Onde foi procurado</h2><table><tr><th>Tribunal</th><th>Busca</th><th>Resultado</th><th>Achados na busca</th></tr>${cobertura}</table>${a.homonimosDescartados ? '<p class="meta">Os achados são os da busca, antes dos descartes de homônimo.</p>' : ''}` : ''}
