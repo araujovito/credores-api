@@ -167,3 +167,48 @@ test('relatório: texto de terceiros sai escapado; processos, identidade e publi
     decisoesIdentidade: [{ em: '2026-12-20T11:00:00.000Z', por: 'op2', nota: 'n' }] })
   assert.ok(!semMascara.includes('ainda não consultada') && !semMascara.includes('<b>9</b>'))
 })
+
+test('banco: arquivo criado por versão anterior é migrado ao abrir, sem perder linhas', () => {
+  const fsN = require('node:fs'), osN = require('node:os'), pathN = require('node:path')
+  const { DatabaseSync } = require('node:sqlite')
+  const { abrirBanco: abrir } = require('../src/banco')
+  const pasta = fsN.mkdtempSync(pathN.join(osN.tmpdir(), 'credores-migracao-'))
+  const arquivo = pathN.join(pasta, 'antigo.db')
+  try {
+    // Esquema como era antes de: custo por chamada, reexecução, descarte de homônimo e estado cifrado do monitoramento.
+    const antigo = new DatabaseSync(arquivo)
+    antigo.exec(`
+      create table autorizacoes (id text primary key, cpf_hmac text not null, dados blob not null, escopos text not null, concedida_em text not null, valida_ate text not null,
+        termo_sha256 text not null, termo_tipo text not null, termo blob not null, registrada_por text not null, registrada_em integer not null, revogada_em integer, revogada_por text);
+      create table analises (id text primary key, id_operacao text not null unique, autorizacao_id text not null references autorizacoes(id) on delete cascade, cpf_hmac text not null,
+        fontes text not null, situacao text not null, resultado blob, executada_por text not null, criada_em integer not null, concluida_em integer, expira_em integer not null,
+        revisao text not null default 'pendente', revisada_por text, revisada_em integer, revisao_nota blob);
+      create table monitorados (id text primary key, autorizacao_id text not null references autorizacoes(id) on delete cascade, cpf_hmac text not null, numero_hmac text not null,
+        numero blob not null, tribunal text not null, analise_id text, situacao text not null, motivo_encerramento text, encerrado_em integer, criado_por text not null,
+        criado_em integer not null, verificado_em integer, ultimo_erro text, total_movimentos integer, ultimo_movimento_em text, ultima_novidade_em integer, estado blob,
+        unique (autorizacao_id, numero_hmac));
+      create table chamadas_fornecedor (id integer primary key, em integer not null, fonte text not null, fornecedor text not null, situacao text not null, codigo_erro text, duracao_ms integer not null);
+      insert into autorizacoes values ('aut1', 'h', x'00', '[]', '2026-01-01', '2027-01-01', 's', 'application/pdf', x'00', 'op', 1, null, null);
+      insert into analises (id, id_operacao, autorizacao_id, cpf_hmac, fontes, situacao, executada_por, criada_em, expira_em) values ('an1', 'o1', 'aut1', 'h', '[]', 'concluida', 'op', 1, 2);
+      insert into monitorados (id, autorizacao_id, cpf_hmac, numero_hmac, numero, tribunal, situacao, criado_por, criado_em, total_movimentos, ultimo_movimento_em)
+        values ('m1', 'aut1', 'h', 'n', x'00', 'TJRJ', 'ativo', 'op', 1, 42, '2026-05-05T10:00:00');
+      insert into chamadas_fornecedor (em, fonte, fornecedor, situacao, duracao_ms) values (1, 'judicial', 'x', 'ok', 10);
+    `)
+    antigo.close()
+
+    for (let vez = 0; vez < 2; vez++) { // abrir duas vezes: a migração não pode falhar na segunda
+      const db = abrir(arquivo)
+      const colunas = t => db.prepare(`pragma table_info(${t})`).all().map(c => c.name)
+      assert.ok(colunas('analises').includes('reexecutada_por'))
+      assert.ok(colunas('chamadas_fornecedor').includes('custo_centavos'))
+      assert.equal(db.prepare('select count(*) n from homonimos_descartados').get().n, 0)
+      assert.equal(db.prepare('select count(*) n from auditoria').get().n, 0)
+      // O que ficava em claro no monitoramento é apagado; as linhas continuam.
+      assert.deepEqual({ ...db.prepare('select id, total_movimentos, ultimo_movimento_em from monitorados').get() }, { id: 'm1', total_movimentos: null, ultimo_movimento_em: null })
+      assert.equal(db.prepare('select reexecutada_por r from analises where id = ?').get('an1').r, null)
+      assert.equal(db.prepare('select custo_centavos c from chamadas_fornecedor').get().c, null)
+      db.close()
+    }
+    assert.equal(fsN.statSync(arquivo).mode & 0o777, 0o600)
+  } finally { fsN.rmSync(pasta, { recursive: true, force: true }) }
+})
