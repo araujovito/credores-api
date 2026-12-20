@@ -21,10 +21,17 @@ const soDigitos = n => String(n ?? '').replace(/\D/g, '')
 // travessão entre eles, ou colado. Cada grupo pode vir mascarado (***, XXX, ###).
 // Não começa nem termina no meio de um número maior (processo, protocolo, valor).
 const G = '(\\d{3}|[*X#]{3})'
-const RE_CPF = new RegExp(`(?<!\\d)(?<!\\d\\.)${G}(?:\\. ?|[ ,-])?${G}(?:\\. ?|[ ,-])?${G}(?: ?[-/.\\u2013\\u2014] ?| )?(\\d{2}|[*X#]{2})(?!\\d)`, 'g')
-// O número vale como CPF se vier pontuado ou rotulado ("CPF nº", "CPF/MF", "C.P.F.", "CPF do executado:").
-const ROTULO = /C\.?P\.?F\b[^0-9]{0,30}$/
-const CONTEXTO = 40
+// Hífens que os editores de texto trocam pelo comum (não separável, traço, travessão, sinal de menos).
+const H = '\\-\\u2010-\\u2015\\u2212'
+const RE_CPF = new RegExp(`(?<!\\d)(?<!\\d\\.)${G}(?: ?\\. ?|[ ,${H}])?${G}(?: ?\\. ?|[ ,${H}])?${G}(?:\\s?[${H}/.]\\s?| )?(\\d{2}|[*X#]{2})(?!\\d)`, 'g')
+const RE_SEPARADORES = /^(?:\d{3}|[*X#]{3})([^\dX*#]*)(?:\d{3}|[*X#]{3})([^\dX*#]*)(?:\d{3}|[*X#]{3})([^\dX*#]*)(?:\d{2}|[*X#]{2})$/
+const RE_HIFEN = new RegExp(`[${H}]`, 'g'), RE_TEM_PONTUACAO = new RegExp(`[./${H}]`)
+// O número vale como CPF se vier pontuado ou rotulado ("CPF nº", "CPF/MF", "C.P.F.", "CPF do executado:",
+// "CPFs: … e …"). O rótulo não vale quando entre ele e o número aparece outro tipo de dado (telefone, RG...).
+const RE_ROTULO = /C\.?P\.?FS?\b([^0-9]{0,60}(?:\d[\d.\-]{9,13}\d\s*(?:,|;|E)\s*)*)$/
+const RE_OUTRO_DADO = /\b(TELEFONE|TEL|CELULAR|FONE|WHATSAPP|RG|CNH|PIS|NIT|PROTOCOLO|CONTA|RENAVAM|MATR.CULA|GUIA|N.O INFORMAD[OA])\b/
+const rotulado = antes => { const m = RE_ROTULO.exec(antes); return Boolean(m) && !RE_OUTRO_DADO.test(m[1]) }
+const CONTEXTO = 100
 const DISTANCIA = 60
 // Entre o nome e o CPF só pode haver uma fórmula de qualificação ("inscrita no
 // CPF sob o nº", "portador do CPF/MF nº") ou pontuação. Outra palavra (outro
@@ -58,15 +65,20 @@ function nomeIsolado(t, inicio) {
 // Compara um CPF lido do texto (grupos, mascarados ou não) com o do titular.
 function compararCpf(grupos, cpf, original, antes) {
   const doTitular = [cpf.slice(0, 3), cpf.slice(3, 6), cpf.slice(6, 9), cpf.slice(9)]
+  // Formas que são valor, protocolo ou tabela, e não CPF: separadores misturados ("111.444 777.35"), ponto só
+  // antes dos dois últimos dígitos ("111444777.35", "111,444,777.35") e traço solto depois de nove dígitos colados.
+  const seps = RE_SEPARADORES.exec(original)
+  if (seps) {
+    const [k1, k2, k3] = seps.slice(1).map(x => x.trim().replace(RE_HIFEN, '-'))
+    if (k1 !== k2 || (k3 === '.' && k1 !== '.') || (seps[1] === '' && /\s/.test(seps[3]))) return null
+  }
+  // Sem pontuação e sem "CPF" antes pode ser telefone, conta ou protocolo (1 em 100 números ao acaso tem
+  // dígito verificador de CPF): não conta, nem a favor nem contra. Vale também para o número mascarado.
+  if (!(RE_TEM_PONTUACAO.test(original) || rotulado(antes))) return null
   const visiveis = grupos.map((g, i) => (/^\d/.test(g) ? i : -1)).filter(i => i >= 0)
   if (!visiveis.length) return null
   if (visiveis.length === 4) {
     const d = grupos.join('')
-    // Onze dígitos sem pontuação e sem "CPF" antes podem ser telefone, conta ou
-    // protocolo (1 em 100 números ao acaso tem dígito verificador de CPF): não
-    // contam, nem a favor nem contra.
-    const marcado = /[.\-/\u2013\u2014]/.test(original) || ROTULO.test(antes)
-    if (!marcado) return null
     return d === cpf ? 'completo' : normalizarCpf(d) ? 'outro' : null
   }
   if (visiveis.length < 2) return null // *** .***.***-25: pouco para afirmar algo

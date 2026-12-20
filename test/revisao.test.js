@@ -345,3 +345,37 @@ test('identidade (rodada 3): qualificações comuns em decisões; formatos de CP
     assert.equal(ocultarCpfsDeTerceiros(t, cpf), t)
   }
 })
+
+test('identidade (rodada 4): formatos que escapavam da ocultação e números que não são CPF', () => {
+  const { sinaisNoTexto, ocultarCpfsDeTerceiros } = require('../src/identidade')
+  const TIT = '52998224725', NOMES = ['Marina Exemplo']
+  const oculta = t => ocultarCpfsDeTerceiros(t, TIT)
+  // CPF de terceiro que precisa sair do texto guardado.
+  for (const t of [
+    'Réu: JOÃO TERCEIRO, CPF 111.444.777\u201135, residente em Niterói.',
+    'Executados: JOÃO TERCEIRO e outro. CPFs: 11144477735 e 52998224725.',
+    'JOÃO TERCEIRO, inscrito no Cadastro de Pessoas Físicas (CPF) do Ministério da Fazenda sob o número 11144477735.',
+    'Cite-se JOÃO TERCEIRO, CPF 111.444.777-\n35, no endereço indicado.',
+    'terceiro interessado CPF 111 . 444 . 777 - 35.',
+  ]) assert.ok(oculta(t).includes('[CPF omitido]') && !/111\D{0,3}444\D{0,3}777\D{0,3}35/.test(oculta(t)), t)
+  // O do titular não é ocultado e confirma, nesses mesmos formatos.
+  assert.ok(oculta('CPFs: 11144477735 e 52998224725.').includes('52998224725'))
+  assert.equal(sinaisNoTexto(['Executados: JOÃO TERCEIRO e outro. CPFs: 11144477735 e 52998224725.'], TIT, NOMES).cpfNoTexto, 'completo')
+  assert.equal(sinaisNoTexto(['Parte ré MARINA EXEMPLO, CPF 529.982.247\u201125.'], TIT, NOMES).cpfNoTexto, 'completo')
+  // Valores, protocolos e telefones com dígitos que passariam na conferência de CPF: ficam como estão e não viram sinal.
+  for (const t of [
+    'garantia em US$ 111,444,777.35 (dólares)',
+    'executada MARINA EXEMPLO - valor bloqueado 111444777.35 - protocolo 20240001234567',
+    'o documento de ID 111444777 – 35 páginas – foi juntado por MARINA EXEMPLO',
+    'Tabela de cálculo: principal 111.444 777.35 juros 12.345,67',
+    'Nome: MARINA EXEMPLO CPF: Telefone: 11144477735 E-mail: não informado',
+    'Executada: MARINA EXEMPLO. CPF não informado nos autos. Telefone celular: 11144477735.',
+    'MARINA EXEMPLO 111444777.35',
+    'MARINA EXEMPLO ***123456**',
+  ]) {
+    assert.equal(oculta(t), t, t)
+    assert.deepEqual(sinaisNoTexto([t], TIT, NOMES), { cpfNoTexto: null, outroCpfJuntoAoNome: false }, t)
+  }
+  // Os onze dígitos do titular em forma de valor ou de identificador não confirmam.
+  for (const t of ['saldo 529982247.25', 'ID 529982247 - 25']) assert.equal(sinaisNoTexto([t], TIT, NOMES).cpfNoTexto, null, t)
+})
