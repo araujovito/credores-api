@@ -80,13 +80,38 @@ async function requisitarBinario(url, opcoes, limiteBytes) {
 // confiável: só HTTPS, nunca a própria máquina nem rede interna, e cada
 // redirecionamento passa pela mesma conferência. permitirLocal existe para os
 // testes, quando o próprio fornecedor configurado é local.
-const INTERNO = /^(localhost|.*\.local|.*\.internal|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|\[)/i
+const dns = require('node:dns/promises')
+const net = require('node:net')
+// Faixas que nunca são destino legítimo de um comprovante: própria máquina,
+// redes privadas, link-local (inclui metadados de nuvem), CGNAT e reservadas.
+function ipInterno(ip) {
+  if (net.isIPv6(ip)) {
+    const v = ip.toLowerCase()
+    const mapeado = v.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)
+    return mapeado ? ipInterno(mapeado[1]) : (v === '::1' || v === '::' || /^f[cd]/.test(v) || /^fe[89ab]/.test(v) || v.startsWith('::ffff:'))
+  }
+  const [a, b] = ip.split('.').map(Number)
+  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19)) || a >= 224
+}
+// Nome aceito: tem ponto, não é IP escrito à mão nem domínio de rede local; e
+// todos os endereços para os quais resolve são públicos.
+async function hostExterno(hostname) {
+  const h = hostname.replace(/\.$/, '').toLowerCase()
+  if (!h.includes('.') || net.isIP(h) || h.startsWith('[') || /^[\d.x]+$/.test(h)) return false
+  if (/(^|\.)(localhost|local|internal|lan|home\.arpa|intranet)$/.test(h)) return false
+  try {
+    const enderecos = await dns.lookup(h, { all: true })
+    return enderecos.length > 0 && enderecos.every(e => !ipInterno(e.address))
+  } catch { return false }
+}
+
 async function baixarDeUrlExterna(url, { signal, permitirLocal = false } = {}, limiteBytes) {
   let atual = String(url)
   for (let salto = 0; salto < 4; salto++) {
     let u
     try { u = new URL(atual) } catch { throw new ErroFonte('documento_invalido') }
-    if (!permitirLocal && (u.protocol !== 'https:' || INTERNO.test(u.hostname))) throw new ErroFonte('documento_invalido')
+    if (!permitirLocal && (u.protocol !== 'https:' || !(await hostExterno(u.hostname)))) throw new ErroFonte('documento_invalido')
     if (permitirLocal && !['https:', 'http:'].includes(u.protocol)) throw new ErroFonte('documento_invalido')
     let r
     try { r = await fetch(u, { headers: { accept: '*/*' }, signal, redirect: 'manual' }) } catch { throw new ErroFonte(signal?.aborted ? 'tempo_esgotado' : 'falha_rede') }
@@ -98,4 +123,4 @@ async function baixarDeUrlExterna(url, { signal, permitirLocal = false } = {}, l
   throw new ErroFonte('documento_invalido')
 }
 
-module.exports = { baixarDeUrlExterna, exigirUrlSegura, requisitar, requisitarJson, requisitarBinario, lerJson }
+module.exports = { baixarDeUrlExterna, hostExterno, ipInterno, exigirUrlSegura, requisitar, requisitarJson, requisitarBinario, lerJson }

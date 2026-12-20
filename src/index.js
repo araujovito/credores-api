@@ -1,4 +1,10 @@
 'use strict'
+// node:sqlite e process.loadEnvFile exigem Node 22.13+: falhar com mensagem clara, não no meio da partida.
+const [maior, menor] = process.versions.node.split('.').map(Number)
+if (maior < 22 || (maior === 22 && menor < 13)) {
+  console.error(`Configuração inválida: este serviço exige Node 22.13 ou mais novo (em uso: ${process.versions.node}, em ${process.execPath}).`)
+  process.exit(2)
+}
 const fs = require('node:fs')
 const path = require('node:path')
 

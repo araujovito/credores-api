@@ -58,7 +58,8 @@ function carregarConfig(env = process.env) {
     modo,
     host: env.HOST || '127.0.0.1',
     porta: inteiro(env, 'PORTA', 8080, 0, 65535),
-    banco: env.BANCO || path.join(__dirname, '..', 'dados', 'credores.db'),
+    // Caminho relativo vale a partir da raiz do projeto, não de onde o comando foi chamado.
+    banco: env.BANCO === ':memory:' ? ':memory:' : path.resolve(path.join(__dirname, '..'), env.BANCO || 'dados/credores.db'),
     chaveCifra: chave32(env, 'CHAVE_CIFRA'),
     chaveHmac: chave32(env, 'CHAVE_HMAC'),
     chavesApi: chavesApi(env),

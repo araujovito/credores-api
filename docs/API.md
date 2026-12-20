@@ -22,7 +22,9 @@ Erros: `{"erro": {"codigo": "...", "mensagem": "..."}}`.
 | 404 | registro inexistente ou já eliminado |
 | 409 | `em_andamento`, `operacao_conflitante`, `ja_revogada`, `nao_concluida`, `analise_descartada` (autorização revogada ou titular eliminado durante a consulta: nada foi gravado) |
 | 429 | `limite_de_analises`: passou de `MAX_ANALISES_POR_AUTORIZACAO_DIA` (padrão 10) análises novas da mesma autorização em 24 h |
-| 413 / 415 | corpo grande demais / não é JSON |
+| 404 / 405 | `rota_inexistente` / `metodo_nao_permitido` (com cabeçalho `Allow`) |
+| 413 / 415 | `corpo_grande` / `tipo_nao_suportado` (corpo que não é JSON) |
+| 500 | `erro_interno`, com uma referência para achar no log; sem detalhes de terceiros |
 
 ---
 
@@ -63,7 +65,7 @@ Nenhuma consulta é feita sem uma autorização válida cujo escopo cubra as fon
   - análise concluída → devolve a mesma (`200`, `"reaproveitada": true`), **sem chamar fornecedor de novo**;
   - ainda executando → `409 em_andamento`;
   - interrompida por queda do serviço → executa de novo repassando ao fornecedor a mesma chave de idempotência (`<idOperacao>:<fonte>`).
-- As fontes rodam em paralelo, cada uma com `TEMPO_LIMITE_MS`. A falha de uma não derruba as outras.
+- As fontes rodam em paralelo, cada uma com o seu limite (`TEMPO_LIMITE_MS_<FONTE>`; padrão `TEMPO_LIMITE_MS`, ou 90 s para os módulos que passam pela Infosimples). A falha de uma não derruba as outras. Exceção: pedidas juntas, `judicial` começa depois de `cadastro`, para buscar processos também pelo nome oficial da Receita. No limite, a fonte é avisada e tem até 2 s para entregar o que já obteve. **A chamada é síncrona e pode levar minutos** (pior caso, cerca de 3 min com cadastro + judicial): use tempo limite folgado no cliente; se desistir e reenviar com o mesmo `idOperacao`, recebe 409 `em_andamento` até terminar.
 - Em `MODO=demonstracao` aceita `"cenario"`: `normal`, `vazio`, `falha`, `lento`, `duplicado`, `homonimo`.
 
 Resposta `201`:
@@ -143,7 +145,10 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 
 - `situacao` do bloco: `pendente`, `concluido` ou `parcial` (falha, limite do DataJud ou processos além do máximo).
 - `situacao` de cada processo: `ativo`, `encerrado`, `indefinida` (só há registro de 2º grau), `nao_encontrado` ou `falha`. É **estimada** pelos andamentos (baixa ou arquivamento definitivo no grau de origem, sem desarquivamento depois): orienta a leitura, não substitui certidão.
-- `POST /v1/analises/{id}/andamentos` repete a busca (ex.: ficou `parcial`). Exige autorização ainda válida e com `judicial`; senão, 403 `autorizacao_nao_permite`.
+- `situacao` `interrompido`: o serviço reiniciou no meio da busca; basta repetir.
+- `POST /v1/analises/{id}/andamentos` repete a busca **só do que falta ou falhou** (até `ANDAMENTOS_MAX_POR_ANALISE` por chamada), preservando o que já foi obtido. Exige autorização ainda válida e com `judicial`; senão, 403 `autorizacao_nao_permite`. 409 `em_andamento` se a busca dessa análise ainda está rodando; 409 `sem_processos` se não há nada a consultar.
+- O teto diário (`limite_de_analises`) conta toda análise nova, inclusive as interrompidas; repetir com o mesmo `idOperacao` não conta de novo.
+- Erro de fonte próprio do DJEN: `nome_insuficiente` (nome do titular com uma palavra só).
 
 Quando `cadastro` e `judicial` são pedidos juntos, a busca de processos pelo nome usa também o nome oficial da Receita (além do nome do termo). Partículas (`de`, `da`, `dos`…) são ignoradas na comparação.
 
@@ -206,6 +211,7 @@ Capa e andamentos de um processo, pela [API pública do DataJud](https://datajud
 | 503 `datajud_ocupado` | o DataJud limitou as consultas (HTTP 429, intermitente): tentar de novo em alguns minutos |
 | 503 `datajud_indisponivel` | o DataJud respondeu erro 5xx (instável) |
 | 504 `tempo_esgotado` | passou de `TEMPO_LIMITE_MS_DATAJUD` (padrão 90 s; respostas levam 15 a 50 s) |
+| 502 `datajud_falhou` | outra falha do DataJud (rede, resposta fora do formato) |
 | 502 `datajud_chave_recusada` | o CNJ trocou a chave pública: copiar a vigente em [datajud-wiki.cnj.jus.br/api-publica/acesso](https://datajud-wiki.cnj.jus.br/api-publica/acesso) para `DATAJUD_CHAVE` |
 
 ## 7. Monitoramento de processos — `/v1/monitoramento`
@@ -224,7 +230,7 @@ Acompanha os andamentos (DataJud) de processos do titular **enquanto a autoriza�
 
 **Verificar** — `POST /v1/monitoramento/verificacao` (corpo opcional `{ "limite": 20 }`)
 
-Consulta no DataJud, um de cada vez, os processos ativos que não foram verificados nas últimas `MONITORAMENTO_INTERVALO_HORAS` (padrão 168 = semanal). A primeira verificação de cada processo é a linha de base; a partir da segunda, andamentos com data posterior ao último conhecido viram uma **novidade**. Se a autorização venceu, foi revogada ou perdeu o escopo `judicial`, o processo é encerrado sem consulta. Um 429 do DataJud interrompe o ciclo (`interrompidaPorLimite: true`); o resto fica para o próximo.
+Consulta no DataJud, um de cada vez, os processos ativos que não foram verificados nas últimas `MONITORAMENTO_INTERVALO_HORAS` (padrão 168 = semanal). A primeira verificação de cada processo é a linha de base; a partir da segunda, todo andamento que ainda não era conhecido vira uma **novidade**, em qualquer grau e com qualquer data (tribunais lançam andamentos retroativos). Se a autorização venceu, foi revogada ou perdeu o escopo `judicial`, o processo é encerrado sem consulta. Um 429 do DataJud interrompe o ciclo (`interrompidaPorLimite: true`); o resto fica para o próximo.
 
 ```json
 { "verificados": 18, "comNovidade": 2, "falhas": 0, "encerrados": 1, "interrompidaPorLimite": false, "pendentes": 0 }

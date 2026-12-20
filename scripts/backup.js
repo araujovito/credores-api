@@ -3,7 +3,8 @@
 // (VACUUM INTO do SQLite). O banco já é cifrado campo a campo; as chaves
 // (.env) NÃO entram na cópia e precisam de guarda separada.
 //
-//   npm run backup                      -> <pasta do banco>/../backups/credores-AAAAMMDD-HHMMSS.db
+//   npm run backup                      -> <projeto>/backups/credores-AAAAMMDD-HHMMSS.db
+//   (BANCO e BACKUP_DIR relativos valem a partir da raiz do projeto)
 //   BACKUP_DIR=/caminho npm run backup
 //   BACKUP_MANTER_DIAS=7                (padrão: 7, nunca mais que RETENCAO_ANALISE_DIAS)
 //
@@ -18,7 +19,7 @@ const { DatabaseSync } = require('node:sqlite')
 function fazerBackup(env = process.env, agora = new Date()) {
   const banco = path.resolve(path.join(__dirname, '..'), env.BANCO || 'dados/credores.db')
   if (!fs.existsSync(banco)) throw new Error(`Banco não encontrado: ${banco}`)
-  const pasta = path.resolve(env.BACKUP_DIR || path.join(path.dirname(banco), '..', 'backups'))
+  const pasta = path.resolve(path.join(__dirname, '..'), env.BACKUP_DIR || 'backups')
   const retencao = Number(env.RETENCAO_ANALISE_DIAS || 30)
   const manter = Math.min(Number(env.BACKUP_MANTER_DIAS || 7), retencao)
   if (!Number.isFinite(manter) || manter < 1) throw new Error('BACKUP_MANTER_DIAS deve ser um número de dias >= 1')

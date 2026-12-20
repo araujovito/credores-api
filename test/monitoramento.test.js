@@ -204,20 +204,42 @@ test('andamentos: análise sai na hora e é completada em segundo plano com a si
   assert.equal(b.andamentos.processos[POR_NOME].situacao, 'ativo', 'desarquivado depois da baixa volta a ativo')
   assert.equal(b.resumo.judicial.quantidade, 2, 'o resto da análise fica intacto')
 
-  // Limite do DataJud: fica parcial e pode ser repetido.
-  dj.falharCom('limite_fornecedor')
-  ctx.servico.atualizarAndamentos('op1', a.id)
-  await ctx.servico.aguardarSegundoPlano()
-  const c = ctx.servico.obterAnalise('op1', a.id)
-  assert.equal(c.andamentos.situacao, 'parcial')
-  assert.equal(c.andamentos.resumo.naoConsultados, 1, 'parou no primeiro 429')
+  assert.throws(() => ctx.servico.atualizarAndamentos('op1', a.id), e => e.codigo === 'sem_processos', 'tudo consultado: nada a repetir')
 
-  // Análise eliminada durante a busca: nada é regravado.
-  dj.falharCom(null)
-  ctx.servico.atualizarAndamentos('op1', a.id)
-  ctx.servico.eliminarTitular('admin', { cpf: CPF })
+  // Limite do DataJud na primeira busca: fica parcial; a repetição consulta só o que faltou
+  // e preserva o que já tinha sido obtido.
+  const outro = ctx.servico.registrarAutorizacao('op1', autorizacaoValida({ cpf: '111.444.777-35' }))
+  let falhas = 1
+  const consultarOriginal = dj.consultar
+  dj.consultar = async n => { if (n.formatado === POR_NOME && falhas-- > 0) throw new ErroFonte('http_504'); return consultarOriginal(n) }
+  const p = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: outro.id, fontes: ['judicial'] })
   await ctx.servico.aguardarSegundoPlano()
-  assert.equal(ctx.db.prepare('select count(*) n from analises').get().n, 0)
+  let c = ctx.servico.obterAnalise('op1', p.id)
+  assert.equal(c.andamentos.situacao, 'parcial')
+  assert.deepEqual(c.andamentos.resumo, { ativos: 0, encerrados: 1, indefinidos: 0, falhas: 1, naoConsultados: 0 })
+  const antes = dj.chamadas.length
+  const r = ctx.servico.atualizarAndamentos('op1', p.id)
+  assert.equal(r.andamentos.situacao, 'pendente')
+  assert.equal(r.andamentos.processos[POR_CPF].situacao, 'encerrado', 'o que já tinha sido obtido continua visível')
+  assert.throws(() => ctx.servico.atualizarAndamentos('op1', p.id), e => e.codigo === 'em_andamento')
+  await ctx.servico.aguardarSegundoPlano()
+  c = ctx.servico.obterAnalise('op1', p.id)
+  assert.equal(c.andamentos.situacao, 'concluido')
+  assert.deepEqual(c.andamentos.resumo, { ativos: 1, encerrados: 1, indefinidos: 0, falhas: 0, naoConsultados: 0 })
+  assert.equal(dj.chamadas.length, antes + 1, 'só o processo que tinha falhado foi consultado de novo')
+
+  // "pendente" que sobrou de um reinício do serviço aparece como interrompido e pode ser repetido.
+  const linha = ctx.db.prepare('select resultado from analises where id = ?').get(p.id)
+  const { cifrarJson, decifrarJson } = require('../src/cripto')
+  const bruto = decifrarJson(ctx.config.chaveCifra, linha.resultado, `analise:${p.id}`)
+  ctx.db.prepare('update analises set resultado = ? where id = ?').run(cifrarJson(ctx.config.chaveCifra, { ...bruto, andamentos: { situacao: 'pendente', total: 2, processos: {} } }, `analise:${p.id}`), p.id)
+  assert.equal(ctx.servico.obterAnalise('op1', p.id).andamentos.situacao, 'interrompido')
+  ctx.servico.atualizarAndamentos('op1', p.id)
+
+  // Titular eliminado durante a busca: nada é regravado.
+  ctx.servico.eliminarTitular('admin', { cpf: '111.444.777-35' })
+  await ctx.servico.aguardarSegundoPlano()
+  assert.equal(ctx.db.prepare('select count(*) n from analises where id = ?').get(p.id).n, 0)
 
   // Desligado por configuração ou sem DataJud: a análise não ganha o bloco.
   const semDj = montar({ datajud: null, fornecedores: { judicial: judicialFixo } })

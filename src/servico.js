@@ -212,6 +212,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const ordenadas = FONTES.filter(f => fontes.includes(f))
     const existente = db.prepare('select * from analises where id_operacao = ?').get(idOperacao)
     // Cada análise nova é consulta paga e nova consulta sobre a pessoa: há um teto diário por autorização.
+    // Contam também as interrompidas (as consultas pagas saíram); repetir com o mesmo idOperacao não conta de novo.
     if (!existente) {
       const hojeN = db.prepare('select count(*) n from analises where autorizacao_id = ? and criada_em >= ?').get(autorizacao.id, config.agora() - DIA).n
       if (hojeN >= config.maxAnalisesPorAutorizacaoDia) {
@@ -259,10 +260,10 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       // As consultas levam até minutos: nesse meio-tempo a autorização pode ter
       // sido revogada ou o titular eliminado. Nesse caso nada é gravado.
       const aindaExiste = db.prepare('select 1 from analises where id = ?').get(id)
-      const vigente = aindaExiste && db.prepare('select revogada_em from autorizacoes where id = ?').get(autorizacao.id)
-      if (!vigente || vigente.revogada_em) {
+      const vigente = aindaExiste && db.prepare('select revogada_em, valida_ate from autorizacoes where id = ?').get(autorizacao.id)
+      if (!vigente || vigente.revogada_em || vigente.valida_ate < hoje()) {
         if (aindaExiste) db.prepare('delete from analises where id = ?').run(id)
-        auditar(operador, 'analise.descartada', id, { autorizacaoId: autorizacao.id, motivo: aindaExiste ? 'autorizacao_revogada' : 'eliminada' })
+        auditar(operador, 'analise.descartada', id, { autorizacaoId: autorizacao.id, motivo: !aindaExiste ? 'eliminada' : vigente?.revogada_em ? 'autorizacao_revogada' : 'autorizacao_vencida' })
         descartada = true
         return
       }
@@ -288,7 +289,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
         fontes: Object.fromEntries(Object.entries(fontesGravadas).map(([f, r]) => [f, r.situacao])),
       })
     })
-    if (descartada) throw new ErroServico(409, 'analise_descartada', 'A autorização foi revogada ou o titular eliminado durante a consulta: o resultado foi descartado.')
+    if (descartada) throw new ErroServico(409, 'analise_descartada', 'A autorização foi revogada, venceu ou o titular foi eliminado durante a consulta: o resultado foi descartado.')
     iniciarAndamentos(id)
     return obterAnalise(operador, id, { auditarLeitura: false })
   }
@@ -332,6 +333,9 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     if (!autorizacaoPermiteJudicial(autorizacaoId)) throw new ErroServico(403, 'autorizacao_nao_permite', 'A autorização venceu, foi revogada ou não cobre "judicial": nova consulta não permitida.')
   }
 
+  // Uma tarefa por análise: a trava e o "pendente" valem só para a própria análise.
+  const andamentosEmCurso = new Map()
+
   function iniciarAndamentos(id) {
     if (!datajud || !config.andamentosMaxPorAnalise) return null
     const linha = db.prepare('select resultado, autorizacao_id from analises where id = ?').get(id)
@@ -340,47 +344,55 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const processos = r?.fontes?.judicial?.situacao === 'ok' ? r.fontes.judicial.dados.processos : []
     const numeros = [...new Map(processos.map(p => analisarNumeroCnj(p.numeroCnj)).filter(c => !c.erro).map(c => [c.digitos, c])).values()]
     if (!numeros.length) return null
-    const alvo = numeros.slice(0, config.andamentosMaxPorAnalise)
-    const base = { situacao: 'pendente', iniciadoEm: new Date(config.agora()).toISOString(), total: numeros.length, foraDoLimite: numeros.length - alvo.length, processos: {} }
-    gravarAndamentos(id, base)
-    const tarefa = emSegundoPlano(async () => {
-      const feitos = {}
-      let interrompido = false
-      for (const cnj of alvo) {
-        // Eliminada ou autorização revogada no meio do caminho: parar de consultar.
-        if (!db.prepare('select 1 from analises where id = ?').get(id)) return
-        if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) { interrompido = true; break }
-        const { resultado, erro } = await chamarDatajud(cnj, 'andamentos')
-        feitos[cnj.formatado] = erro ? { situacao: 'falha', erro } : resumirProcesso(resultado)
-        if (erro === 'limite_fornecedor') { interrompido = true; break }
-      }
+    // Numa repetição, o que já foi obtido fica; consulta-se primeiro o que falta
+    // ou falhou, até o máximo por rodada.
+    const jaFeitos = Object.fromEntries(Object.entries(r.andamentos?.processos ?? {}).filter(([, v]) => v.situacao !== 'falha'))
+    const alvo = numeros.filter(c => !jaFeitos[c.formatado]).slice(0, config.andamentosMaxPorAnalise)
+    if (!alvo.length) return null
+    const fechar = (feitos, situacao) => {
       const valores = Object.values(feitos)
       const conta = s => valores.filter(v => v.situacao === s).length
-      gravarAndamentos(id, {
-        ...base,
-        situacao: interrompido || valores.some(v => v.situacao === 'falha') || base.foraDoLimite ? 'parcial' : 'concluido',
-        concluidoEm: new Date(config.agora()).toISOString(),
-        resumo: { ativos: conta('ativo'), encerrados: conta('encerrado'), indefinidos: conta('indefinida') + conta('nao_encontrado'), falhas: conta('falha'), naoConsultados: numeros.length - valores.length },
+      const naoConsultados = numeros.filter(c => !feitos[c.formatado]).length
+      return {
+        situacao: situacao ?? (naoConsultados || conta('falha') ? 'parcial' : 'concluido'),
+        iniciadoEm: new Date(config.agora()).toISOString(), total: numeros.length,
+        ...(situacao === 'pendente' ? {} : { concluidoEm: new Date(config.agora()).toISOString() }),
+        resumo: { ativos: conta('ativo'), encerrados: conta('encerrado'), indefinidos: conta('indefinida') + conta('nao_encontrado'), falhas: conta('falha'), naoConsultados },
         processos: feitos,
-      })
+      }
+    }
+    gravarAndamentos(id, fechar(jaFeitos, 'pendente'))
+    const feitos = { ...jaFeitos }
+    const tarefa = emSegundoPlano(async () => {
+      for (const cnj of alvo) {
+        // Eliminada ou autorização revogada/vencida no meio do caminho: parar de consultar.
+        if (!db.prepare('select 1 from analises where id = ?').get(id)) return
+        if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) break
+        const { resultado, erro } = await chamarDatajud(cnj, 'andamentos')
+        // A consulta leva até minutos: se a autorização caiu nesse intervalo, o resultado é descartado.
+        if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) break
+        feitos[cnj.formatado] = erro ? { situacao: 'falha', erro } : resumirProcesso(resultado)
+        if (erro === 'limite_fornecedor') break
+      }
+      gravarAndamentos(id, fechar(feitos))
     }).catch(() => {
-      try { gravarAndamentos(id, { ...base, situacao: 'parcial', concluidoEm: new Date(config.agora()).toISOString() }) } catch { /* banco fechado */ }
+      try { gravarAndamentos(id, fechar(feitos, 'parcial')) } catch { /* banco fechado */ }
     })
     pendentes.add(tarefa)
-    tarefa.finally(() => pendentes.delete(tarefa))
+    andamentosEmCurso.set(id, tarefa)
+    tarefa.finally(() => { pendentes.delete(tarefa); if (andamentosEmCurso.get(id) === tarefa) andamentosEmCurso.delete(id) })
     return tarefa
   }
 
-  // Repete a busca de andamentos (ex.: ficou parcial por limite do DataJud).
+  // Repete a busca de andamentos do que falta ou falhou (ex.: limite do DataJud).
   function atualizarAndamentos(operador, id) {
     exigirDatajud()
     const linha = buscarLinhaAnalise(id)
     if (linha.situacao !== 'concluida') throw new ErroServico(409, 'nao_concluida', 'A análise ainda não foi concluída.')
     exigirAutorizacaoJudicial(linha.autorizacao_id)
-    const atual = decifrarJson(chaveCifra, linha.resultado, `analise:${linha.id}`).andamentos
-    if (atual?.situacao === 'pendente' && pendentes.size) throw new ErroServico(409, 'em_andamento', 'A busca de andamentos desta análise ainda está em execução.')
+    if (andamentosEmCurso.has(linha.id)) throw new ErroServico(409, 'em_andamento', 'A busca de andamentos desta análise ainda está em execução.')
     auditar(operador, 'analise.andamentos_solicitados', linha.id)
-    if (!iniciarAndamentos(linha.id)) throw new ErroServico(409, 'sem_processos', 'A análise não tem processos para consultar.')
+    if (!iniciarAndamentos(linha.id)) throw new ErroServico(409, 'sem_processos', 'A análise não tem processos a consultar (nenhum processo, ou todos já consultados).')
     return obterAnalise(operador, linha.id, { auditarLeitura: false })
   }
 
@@ -404,7 +416,11 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
         nota: linha.revisao_nota ? decifrarJson(chaveCifra, linha.revisao_nota, `revisao:${linha.id}`) : null,
       },
     }
-    if (comResultado && linha.resultado) Object.assign(base, decifrarJson(chaveCifra, linha.resultado, `analise:${linha.id}`))
+    if (comResultado && linha.resultado) {
+      Object.assign(base, decifrarJson(chaveCifra, linha.resultado, `analise:${linha.id}`))
+      // "pendente" sem tarefa em memória = o serviço reiniciou no meio da busca: pode ser repetida.
+      if (base.andamentos?.situacao === 'pendente' && !andamentosEmCurso.has(linha.id)) base.andamentos = { ...base.andamentos, situacao: 'interrompido' }
+    }
     return base
   }
 
@@ -501,9 +517,10 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       // Acompanhamento encerrado e novidades antigas seguem a retenção das análises.
       const limiteAnalise = agora - config.retencaoAnaliseDias * DIA
       // Mesmo sem o ciclo de verificação rodando, autorização revogada ou vencida encerra o acompanhamento.
-      db.prepare(`update monitorados set situacao = 'encerrado', encerrado_em = ?,
+      const encerradosAgora = db.prepare(`update monitorados set situacao = 'encerrado', encerrado_em = ?,
           motivo_encerramento = (select case when a.revogada_em is not null then 'autorizacao_revogada' else 'autorizacao_vencida' end from autorizacoes a where a.id = monitorados.autorizacao_id)
-        where situacao = 'ativo' and autorizacao_id in (select id from autorizacoes where revogada_em is not null or valida_ate < ?)`).run(agora, hoje())
+        where situacao = 'ativo' and autorizacao_id in (select id from autorizacoes where revogada_em is not null or valida_ate < ?)`).run(agora, hoje()).changes
+      if (encerradosAgora) auditar(operador, 'monitoramento.encerrado', null, { motivo: 'autorizacao_revogada_ou_vencida', quantidade: Number(encerradosAgora) })
       const monitorados = Number(db.prepare("delete from monitorados where situacao = 'encerrado' and encerrado_em < ?").run(limiteAnalise).changes)
       const novidades = Number(db.prepare('delete from monitoramento_eventos where em < ?').run(limiteAnalise).changes)
       const autorizacoes = Number(db.prepare('delete from autorizacoes where valida_ate < ? or (revogada_em is not null and revogada_em < ?)')
@@ -746,6 +763,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
           if (autorizacao.situacao !== 'valida' || !autorizacao.escopos.includes('judicial')) {
             const motivo = autorizacao.situacao !== 'valida' ? `autorizacao_${autorizacao.situacao}` : 'fora_do_escopo'
             db.prepare("update monitorados set situacao = 'encerrado', motivo_encerramento = ?, encerrado_em = ? where id = ?").run(motivo, config.agora(), l.id)
+            auditar(operador, 'monitoramento.encerrado', l.id, { motivo })
             r.encerrados++
             continue
           }
@@ -764,14 +782,15 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
           const todos = resultado.registros.flatMap(g => g.movimentos.map(m => ({ ...m, grau: g.grau })))
           const anterior = l.estado ? decifrarJson(chaveCifra, l.estado, `monitorado:${l.id}:estado`) : null
           const conhecidos = new Set(anterior?.chaves ?? [])
-          // Primeira verificação só registra a linha de base.
-          const novos = anterior === null ? []
+          // Primeira verificação (ou estado gravado por versão sem a lista de
+          // andamentos conhecidos) só registra a linha de base.
+          const novos = anterior === null || !Array.isArray(anterior.chaves) ? []
             : todos.filter(m => !conhecidos.has(chave(m))).sort((a, b) => (b.data || '').localeCompare(a.data || '')).slice(0, 100)
           const gravou = transacao(db, () => {
             // A consulta leva até minutos: se nesse meio-tempo o acompanhamento foi
             // encerrado, a autorização revogada ou o titular eliminado, nada é gravado.
-            const atual = db.prepare(`select m.situacao, a.revogada_em from monitorados m join autorizacoes a on a.id = m.autorizacao_id where m.id = ?`).get(l.id)
-            if (!atual || atual.situacao !== 'ativo' || atual.revogada_em) return false
+            const atual = db.prepare(`select m.situacao, a.revogada_em, a.valida_ate from monitorados m join autorizacoes a on a.id = m.autorizacao_id where m.id = ?`).get(l.id)
+            if (!atual || atual.situacao !== 'ativo' || atual.revogada_em || atual.valida_ate < hoje()) return false
             if (novos.length) {
               const ev = db.prepare('insert into monitoramento_eventos (monitorado_id, em, novos, detalhe) values (?, ?, ?, ?)').run(l.id, config.agora(), novos.length, Buffer.alloc(0))
               const evId = Number(ev.lastInsertRowid)
@@ -779,7 +798,9 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
             }
             db.prepare(`update monitorados set verificado_em = ?, ultimo_erro = null, ultima_novidade_em = coalesce(?, ultima_novidade_em), estado = ? where id = ?`).run(
               config.agora(), novos.length ? config.agora() : null,
-              cifrarJson(chaveCifra, { ...resumoDatajud(resultado), chaves: todos.map(chave) }, `monitorado:${l.id}:estado`), l.id)
+              // Conhecidos acumulam (até 3.000): se o DataJud devolver o processo vazio ou sem um
+              // grau numa verificação, os andamentos antigos não voltam como novidade na seguinte.
+              cifrarJson(chaveCifra, { ...resumoDatajud(resultado), chaves: [...new Set([...todos.map(chave), ...conhecidos])].slice(0, 3000) }, `monitorado:${l.id}:estado`), l.id)
             return true
           })
           if (!gravou) continue

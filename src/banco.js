@@ -127,6 +127,8 @@ function abrirBanco(arquivo) {
   db.exec(ESQUEMA)
   const colunas = db.prepare('pragma table_info(chamadas_fornecedor)').all().map(c => c.name)
   if (!colunas.includes('custo_centavos')) db.exec('alter table chamadas_fornecedor add column custo_centavos integer')
+  // Colunas que versões anteriores gravavam em claro: o dado agora fica só no estado cifrado.
+  db.exec('update monitorados set total_movimentos = null, ultimo_movimento_em = null where total_movimentos is not null or ultimo_movimento_em is not null')
   if (arquivo !== ':memory:') fs.chmodSync(arquivo, 0o600)
   return db
 }

@@ -112,9 +112,14 @@ function situacaoEstimada(registros) {
   if (!registros.length) return 'nao_encontrado'
   const origem = registros.filter(r => ['G1', 'JE'].includes(r.grau))
   if (!origem.length) return 'indefinida'
+  // Sem nenhum andamento codificado não há como estimar.
+  if (!origem.some(r => r.movimentos.some(m => Number.isInteger(m.codigo)))) return 'indefinida'
   const encerrado = r => {
-    const marco = r.movimentos.find(m => ENCERRA.has(m.codigo) || REABRE.has(m.codigo)) // já vêm do mais novo para o mais antigo
-    return Boolean(marco) && ENCERRA.has(marco.codigo)
+    const marcos = r.movimentos.filter(m => ENCERRA.has(m.codigo) || REABRE.has(m.codigo)) // já vêm do mais novo para o mais antigo
+    if (!marcos.length) return false
+    // Baixa e reabertura lançadas no mesmo instante: prevalece a reabertura.
+    const noTopo = marcos.filter(m => m.data === marcos[0].data)
+    return !noTopo.some(m => REABRE.has(m.codigo))
   }
   return origem.every(encerrado) ? 'encerrado' : 'ativo'
 }

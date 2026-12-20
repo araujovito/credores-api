@@ -1,8 +1,10 @@
 # Serviço de usuário (systemd): mantém a API no ar e a reinicia se cair.
 #
-#   mkdir -p ~/.config/systemd/user
+#   mkdir -p dados ~/.config/systemd/user          # a pasta dados/ precisa existir antes da primeira partida
 #   cp ops/credores.service ops/credores-backup.service ops/credores-backup.timer ~/.config/systemd/user/
-#   # ajuste WorkingDirectory e ExecStart se o projeto ou o node estiverem em outro lugar
+#   # Ajuste nas duas unidades: WorkingDirectory e o caminho do node em ExecStart.
+#   # O serviço exige Node 22.13+. O systemd NÃO enxerga o nvm: "node" sozinho pode ser
+#   # outra versão do sistema. Descubra o caminho certo com:  which node  (dentro do projeto)
 #   systemctl --user daemon-reload
 #   systemctl --user enable --now credores.service credores-backup.timer
 #   loginctl enable-linger "$USER"     # opcional: continua no ar sem sessão aberta (pede senha de administrador)
@@ -14,7 +16,9 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=%h/Documents/credores-local
-ExecStart=/usr/bin/env node src/index.js
+ExecStart=%h/.nvm/versions/node/v22.23.2/bin/node src/index.js
+# Código 2 = configuração inválida (inclusive Node antigo): não adianta reiniciar em laço.
+RestartPreventExitStatus=2
 Restart=on-failure
 RestartSec=5
 # O serviço só precisa da própria pasta de dados.

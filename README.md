@@ -1,6 +1,6 @@
 # Credores — API de análise com autorização do titular
 
-Serviço interno que reúne quatro consultas sobre um possível credor (cadastro/CPF, certidão criminal, negativações e processos judiciais), obtém os documentos originais emitidos pelas fontes e entrega tudo por API ao sistema que já existe. Não tem tela nem login próprio: quem chama é o sistema de origem, com chave de API.
+Serviço interno que reúne cinco consultas sobre um possível credor (cadastro/CPF, certidão criminal, negativações, processos judiciais e dívidas com a União e trabalhistas), obtém os documentos originais emitidos pelas fontes e entrega tudo por API ao sistema que já existe. Não tem tela nem login próprio: quem chama é o sistema de origem, com chave de API.
 
 **Nenhuma consulta é feita sem autorização registrada do titular**, com o termo assinado, a validade e o escopo de fontes que ele cobre.
 
@@ -11,11 +11,11 @@ Requer Node.js 22.13 ou mais novo. **Não há dependências externas**: nada de 
 ```bash
 cp .env.exemplo .env
 npm run chaves            # cole as três primeiras linhas no .env; entregue CHAVE_API ao sistema de origem
-npm test                  # 55 testes, incluindo fluxo HTTP e todos os adaptadores
+npm test                  # 57 testes, incluindo fluxo HTTP e todos os adaptadores
 npm start
 ```
 
-Para ver funcionando sem fornecedor real, ponha `MODO=demonstracao` no `.env`: as quatro fontes passam a usar o simulador, que devolve dados fictícios e uma certidão em PDF. Os resultados saem com `"demonstracao": true`.
+Para ver funcionando sem fornecedor real, ponha `MODO=demonstracao` no `.env`: as fontes passam a usar o simulador, que devolve dados fictícios e uma certidão em PDF. Os resultados saem com `"demonstracao": true`.
 
 Em `MODO=producao` o simulador é recusado na partida. Fonte sem fornecedor ligado aparece como `sem_integracao`, nunca com dado inventado.
 

@@ -190,7 +190,40 @@ test('HTTP: rota literal antes da parametrizada, POST sem corpo, número com pon
 })
 
 test('comprovante: link vindo da resposta não alcança a própria máquina nem rede interna', async () => {
-  for (const url of ['http://exemplo.com/a.pdf', 'https://127.0.0.1/a.pdf', 'https://localhost/a.pdf', 'https://10.0.0.5/a', 'https://192.168.1.1/a', 'https://[::1]/a', 'https://servico.internal/a', 'file:///etc/passwd']) {
+  const { ipInterno } = require('../src/fornecedores/http')
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.0.1', '169.254.169.254', '100.64.0.1', '198.18.0.1', '0.0.0.0', '::1', '::ffff:127.0.0.1', 'fd00::1', 'fe80::1']) assert.ok(ipInterno(ip), ip)
+  for (const ip of ['8.8.8.8', '172.32.0.1', '100.63.0.1', '2606:4700::1111']) assert.ok(!ipInterno(ip), ip)
+  for (const url of ['https://intranet/a', 'https://servidor.lan/a', 'https://router.home.arpa/a', 'https://2130706433/a', 'https://localhost./a', 'https://0x7f.1/a', 'http://exemplo.com/a.pdf', 'https://127.0.0.1/a.pdf', 'https://localhost/a.pdf', 'https://10.0.0.5/a', 'https://192.168.1.1/a', 'https://[::1]/a', 'https://servico.internal/a', 'file:///etc/passwd']) {
     await assert.rejects(baixarDeUrlExterna(url, {}, 1000), e => e instanceof ErroFonte && e.codigo === 'documento_invalido', url)
   }
+})
+
+test('situação estimada: empate de data entre baixa e reabertura, e processo sem andamento codificado', () => {
+  const { situacaoEstimada } = require('../src/datajud')
+  const m = (codigo, data = '2026-01-01T00:00:00.000Z') => ({ codigo, data })
+  assert.equal(situacaoEstimada([{ grau: 'G1', movimentos: [m(22), m(849)] }]), 'ativo', 'no empate prevalece a reabertura')
+  assert.equal(situacaoEstimada([{ grau: 'G1', movimentos: [m(849), m(22)] }]), 'ativo')
+  assert.equal(situacaoEstimada([{ grau: 'G1', movimentos: [m(22, '2026-02-01T00:00:00.000Z'), m(849)] }]), 'encerrado')
+  assert.equal(situacaoEstimada([{ grau: 'G1', movimentos: [{ codigo: null, nome: 'Arquivado Definitivamente' }] }]), 'indefinida')
+  assert.equal(situacaoEstimada([{ grau: 'G1', movimentos: [] }]), 'indefinida')
+})
+
+test('monitoramento: estado de versão antiga vira linha de base; resposta vazia passageira não gera novidade falsa', async () => {
+  const dj = datajudComPortao()
+  const { servico, db, config, avancarDias } = montar({ datajud: dj, fornecedores: {} })
+  const { cifrarJson } = require('../src/cripto')
+  const aut = servico.registrarAutorizacao('op1', autorizacaoValida())
+  const [mon] = servico.incluirMonitoramento('op1', aut.id, { numeros: [P1] }).incluidos
+  const cheio = [reg('G1', ['2026-12-01T10:00:00.000Z', 'Sentença'], ['2025-01-10T10:00:00.000Z', 'Distribuição'])]
+  dj.definir(cheio)
+  // Estado como a versão anterior gravava: sem a lista de andamentos conhecidos.
+  db.prepare('update monitorados set estado = ?, verificado_em = 1 where id = ?').run(cifrarJson(config.chaveCifra, { encontrado: true, registros: [] }, `monitorado:${mon.id}:estado`), mon.id)
+  let v = await servico.verificarMonitoramento('sistema')
+  assert.equal(v.comNovidade, 0, 'formato antigo: regrava a linha de base')
+  dj.definir([]) // DataJud devolve o processo vazio numa verificação...
+  avancarDias(8); v = await servico.verificarMonitoramento('sistema')
+  dj.definir(cheio) // ...e volta ao normal na seguinte
+  avancarDias(8); v = await servico.verificarMonitoramento('sistema')
+  assert.equal(v.comNovidade, 0, 'andamentos já conhecidos não reaparecem como novos')
+  assert.equal(db.prepare("select count(*) n from auditoria where acao = 'monitoramento.encerrado'").get().n, 0)
 })
