@@ -134,3 +134,37 @@ test('adaptador http-padrao exige HTTPS fora de localhost e token', () => {
   assert.throws(() => criar({ fonte: 'judicial', env: { FONTE_JUDICIAL_URL: 'https://exemplo.com/x' } }), /TOKEN/)
   assert.ok(criar({ fonte: 'judicial', env: { FONTE_JUDICIAL_URL: 'https://exemplo.com/x', FONTE_JUDICIAL_TOKEN: 't' } }))
 })
+
+test('comando analisar: registra o termo, executa, espera os andamentos e salva o relatório', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
+  const { PassThrough } = require('node:stream')
+  const { principal } = require('../scripts/analisar')
+  const { termoPdf } = require('./ajuda')
+  const { config, servico } = montar() // modo demonstração: fontes simuladas
+  const servidor = criarServidor({ servico, config, log: {} })
+  const base = await ouvir(servidor)
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'credores-cli-'))
+  const termo = path.join(pasta, 'termo.pdf')
+  fs.writeFileSync(termo, Buffer.from(termoPdf().base64, 'base64'))
+  const entrada = new PassThrough(), saida = new PassThrough()
+  let tela = ''
+  saida.on('data', d => { tela += d })
+  // Respostas na ordem das perguntas; linha vazia aceita o padrão.
+  for (const linha of [termo, 'Marina Exemplo', '529.982.247-25', '1987-05-14', 'Maria Exemplo', 'RJ', 'Análise de crédito do possível credor', 'cadastro,judicial', '', '']) entrada.write(linha + '\n')
+  try {
+    const r = await principal({ env: { CREDORES_URL: base, CREDORES_CHAVE_API: CHAVE_API, CREDORES_OPERADOR: 'ana', CREDORES_ESPERA_MS: '20' }, entrada, saida, pasta })
+    const html = fs.readFileSync(r.arquivo, 'utf8')
+    assert.ok(html.includes('Análise de credor') && html.includes('Marina Exemplo'))
+    assert.equal(fs.statSync(r.arquivo).mode & 0o777, 0o600)
+    assert.match(tela, /Autorização registrada/)
+    assert.ok(!tela.includes(CHAVE_API), 'a chave não é ecoada')
+    // Erro do serviço aparece com o código.
+    const e2 = new PassThrough()
+    for (const linha of [termo, 'Marina Exemplo', '111.111.111-11', '', '', '', 'x', 'judicial', '', '']) e2.write(linha + '\n')
+    await assert.rejects(principal({ env: { CREDORES_URL: base, CREDORES_CHAVE_API: CHAVE_API, CREDORES_OPERADOR: 'ana' }, entrada: e2, saida: new PassThrough(), pasta }), /400 cpf_invalido/)
+  } finally {
+    await servico.aguardarSegundoPlano()
+    await fechar(servidor)
+    fs.rmSync(pasta, { recursive: true, force: true })
+  }
+})

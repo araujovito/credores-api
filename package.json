@@ -11,6 +11,7 @@
     "chaves": "node scripts/gerar-chaves.js",
     "custos": "node scripts/custos.js",
     "dashboard": "node scripts/dashboard.js",
-    "backup": "node scripts/backup.js"
+    "backup": "node scripts/backup.js",
+    "analisar": "node scripts/analisar.js"
   }
 }
