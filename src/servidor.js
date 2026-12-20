@@ -49,7 +49,9 @@ function responderJson(res, status, corpo) {
   const dados = JSON.stringify(corpo)
   // Erro respondido antes de o corpo do pedido terminar (sem chave, corpo grande): a conexão é fechada
   // depois da resposta, em vez de ficar aberta recebendo o resto.
-  const fechar = status >= 400 && res.req && !res.req.complete
+  // Só quando o pedido tem corpo ainda não lido: GET com erro mantém a conexão (keep-alive e pedidos em sequência).
+  const temCorpo = res.req && (res.req.headers['transfer-encoding'] !== undefined || Number(res.req.headers['content-length']) > 0)
+  const fechar = status >= 400 && temCorpo && !res.req.complete
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(dados), ...(fechar ? { connection: 'close' } : {}) })
   res.end(dados, fechar ? () => res.req.destroy() : undefined)
 }

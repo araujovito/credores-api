@@ -161,12 +161,15 @@ function criar({ env }) {
     // nomes: grafias do titular (a do termo e, quando o serviço tem, a da
     // Receita). O DJEN é consultado com cada grafia diferente, no máximo duas.
     async consultar({ cpf, nome, nomes, signal, limiteMs = limitePadraoMs }) {
-      const grafias = [...new Map([nome, ...(nomes || [])].filter(Boolean).map(n => [chaveNome(n), n])).values()].slice(0, 2)
+      const todas = [...new Map([nome, ...(nomes || [])].filter(Boolean).map(n => [chaveNome(n), n])).values()]
+      // Grafia de uma palavra só não serve para busca por nome; se houver outra com duas ou mais, ela é usada.
+      const buscaveis = todas.filter(n => chaveNome(n).split(' ').length >= 2)
+      const grafias = (buscaveis.length ? buscaveis : todas).slice(0, 2)
       async function porNomeNoDjen(tribunal) {
         const partes = []
         // Com duas grafias, as páginas são divididas; se a segunda falhar, fica o que a primeira achou, como incompleto.
         for (const g of grafias) {
-          try { partes.push(await djen.buscarPorNome(g, tribunal, { signal, aceitos: grafias, tetoPaginas: Math.floor(8 / grafias.length) })) } catch (e) {
+          try { partes.push(await djen.buscarPorNome(g, tribunal, { signal, aceitos: grafias, tetoPaginas: Math.max(1, Math.floor(8 / (grafias.length * porNome.length))) })) } catch (e) {
             if (!partes.length) throw e
             partes.push({ completo: false, processos: [] })
           }
@@ -174,9 +177,10 @@ function criar({ env }) {
         const juntos = new Map()
         for (const p of partes.flatMap(x => x.processos)) {
           const a = juntos.get(p.numeroCnj)
-          if (!a || (a.ultimaPublicacao || '') < (p.ultimaPublicacao || '')) juntos.set(p.numeroCnj, p)
+          // Mesma preferência da leitura: publicação do tribunal de origem vence a de tribunal superior; depois, a mais recente.
+          if (!a || (Boolean(p.daOrigem) && !a.daOrigem) || (Boolean(p.daOrigem) === Boolean(a.daOrigem) && (a.ultimaPublicacao || '') < (p.ultimaPublicacao || ''))) juntos.set(p.numeroCnj, p)
         }
-        return { completo: partes.every(x => x.completo), processos: [...juntos.values()] }
+        return { completo: partes.every(x => x.completo), processos: [...juntos.values()].map(({ daOrigem, ...p }) => p) }
       }
       const tarefas = [
         ...porCpf.map(t => ({ tribunal: t, meio: certidoes[t] ? 'certidao' : 'cpf', fazer: () => (certidoes[t] ? certidoes[t](cpf, signal, limiteMs) : listaPorCpf(t, cpf, grafias, signal, limiteMs)) })),

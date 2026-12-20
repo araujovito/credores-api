@@ -106,7 +106,8 @@ function criarDjen(env = {}) {
       for (const item of j.items) {
         if (!item || typeof item !== 'object') continue
         // Página repetida pelo servidor não conta como lida de novo.
-        const idItem = ['string', 'number'].includes(typeof item.id) ? String(item.id) : null
+        // Sem id, a chave junta o conteúdo, o número do processo e os destinatários.
+        const idItem = ['string', 'number'].includes(typeof item.id) ? String(item.id) : `${identificador(item)}|${String(item.numeroprocessocommascara ?? '').slice(0, 30)}|${JSON.stringify(item.destinatarios ?? '').slice(0, 300)}`
         if (idItem && vistos.has(idItem)) continue
         if (idItem) vistos.add(idItem)
         novos++
@@ -144,7 +145,8 @@ function criarDjen(env = {}) {
       if (total !== null ? lidos >= total && total < 10000 : j.items.length < 100) { completo = true; break }
       pagina++
     }
-    return { completo, processos: [...processos.values()].map(({ daOrigem, ...p }) => p) }
+    // daOrigem segue junto: quem junta duas grafias aplica a mesma preferência antes de descartá-lo.
+    return { completo, processos: [...processos.values()] }
   }
 
   // Publicações de UM processo, pelo número: partes (quem processa quem) e o

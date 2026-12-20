@@ -249,3 +249,24 @@ test('HTTP: erro respondido antes do fim do corpo fecha a conexão; excesso evid
     assert.equal((await fetch(`${base}/saude`)).status, 200)
   } finally { await fechar(servidor) }
 })
+
+test('HTTP: erro em GET sem corpo mantém a conexão para o pedido seguinte', async () => {
+  const net = require('node:net')
+  const { servico, config } = montar({ fornecedores: {} })
+  const servidor = criarServidor({ servico, config, log: {} })
+  const base = await ouvir(servidor)
+  try {
+    const recebido = await new Promise(ok => {
+      const s = net.connect(Number(new URL(base).port), '127.0.0.1')
+      let tudo = ''
+      s.on('data', d => { tudo += d; if ((tudo.match(/HTTP\/1\.1 /g) || []).length === 2) { s.destroy(); ok(tudo) } })
+      s.on('error', () => {})
+      // Dois pedidos na mesma conexão: o primeiro dá 401 (sem chave), o segundo tem de ser respondido.
+      s.write('GET /v1/analises/x HTTP/1.1\r\nHost: x\r\n\r\nGET /saude HTTP/1.1\r\nHost: x\r\n\r\n')
+      setTimeout(() => { s.destroy(); ok(tudo) }, 2000).unref()
+    })
+    assert.match(recebido, /^HTTP\/1\.1 401 /)
+    assert.ok(!/connection: close/i.test(recebido.split('\r\n\r\n')[0]))
+    assert.match(recebido, /HTTP\/1\.1 200 /)
+  } finally { await fechar(servidor) }
+})

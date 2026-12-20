@@ -411,3 +411,12 @@ test('desfecho estimado (rodada 6): vários réus, relatório × dispositivo, as
   for (const t of ['\u201c'.repeat(200000), '"A '.repeat(60000), "'A ".repeat(60000), 'JULGO PROCEDENTE '.repeat(12000), 'HOMOLOGO a '.repeat(18000), 'a@'.repeat(100000)]) desfechoDe([{ data: null, texto: t }], null, 'Autor')
   assert.ok(Date.now() - inicio < 4000, `levou ${Date.now() - inicio} ms`)
 })
+
+test('TCU: registro achado com listas sem resposta aparece no alerta e no relatório', () => {
+  const { consolidar } = require('../src/consolidar')
+  const fontes = { judicial: { situacao: 'ok', dados: { completo: true, processos: [], cobertura: [{ tribunal: 'TCU', meio: 'certidao', situacao: 'ok', certidao: { consta: true, listas: ['inidoneos'], listasNaoConsultadas: 3 } }] } } }
+  const { alertas, resumo } = consolidar(fontes, 'Marina Exemplo', {})
+  assert.match(alertas.find(a => a.codigo === 'sancao_tcu').mensagem, /3 lista\(s\) do TCU não responderam/)
+  const { relatorioHtml } = require('../src/relatorio')
+  assert.match(relatorioHtml({ id: 'x', situacao: 'concluida', fontes, resumo, alertas }), /certidão positiva \(3 lista\(s\) não responderam\)/)
+})

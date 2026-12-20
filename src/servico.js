@@ -584,6 +584,8 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
         seguidosDatajud = erro ? seguidosDatajud + 1 : 0
         if (erro === 'limite_fornecedor' || seguidosDatajud >= 3) break
       }
+      // O que estava na rodada e não chegou a ser tentado (parada por erros seguidos) fica como falha, para a repetição pegar.
+      for (const cnj of alvo) if (!feitos[cnj.formatado]) feitos[cnj.formatado] = { situacao: 'falha', erro: 'nao_consultado' }
       const final = fechar(feitos)
       gravarAndamentos(id, final)
       // Ficou faltando algo (falha ou limite da fonte): nova tentativa sozinha, poucas vezes e com espera.
@@ -989,17 +991,22 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   function retomarAndamentos() {
     if (!datajud || !config.andamentosRepeticoes) return 0
     let retomadas = 0
-    for (const l of db.prepare("select id, resultado from analises where situacao = 'concluida' and resultado is not null and concluida_em >= ? order by concluida_em desc limit 50").all(config.agora() - 86_400_000)) {
+    for (const l of db.prepare("select id, resultado, autorizacao_id from analises where situacao = 'concluida' and resultado is not null and concluida_em >= ? order by concluida_em desc limit 50").all(config.agora() - 86_400_000)) {
       try {
+        if (esperas.has(l.id) || andamentosEmCurso.has(l.id) || !autorizacaoPermiteJudicial(l.autorizacao_id)) continue
         const r = decifrarJson(chaveCifra, l.resultado, `analise:${l.id}`)
-        if (!Object.values(r.andamentos?.processos ?? {}).some(v => v.situacao === 'falha' || v.erroPublicacoes) || esperas.has(l.id) || andamentosEmCurso.has(l.id)) continue
+        const comFalha = Object.values(r.andamentos?.processos ?? {}).some(v => v.situacao === 'falha' || v.erroPublicacoes)
+        // Busca que estava em curso quando o serviço parou: recomeça inteira (o que já foi obtido fica).
+        const interrompida = r.andamentos?.situacao === 'pendente'
+        if (!comFalha && !interrompida) continue
         repeticoesDeAndamentos.set(l.id, 1)
+        // Escalonadas: as esperas não vencem todas no mesmo instante (o diário aceita 20 requisições por janela).
         const espera = setTimeout(() => {
           esperas.delete(l.id)
           let tarefa = null
-          try { if (!andamentosEmCurso.has(l.id)) tarefa = iniciarAndamentos(l.id, { soFalhas: true }) } catch { /* banco fechado ou análise eliminada */ }
+          try { if (!andamentosEmCurso.has(l.id)) tarefa = iniciarAndamentos(l.id, { soFalhas: !interrompida }) } catch { /* banco fechado ou análise eliminada */ }
           if (!tarefa && !andamentosEmCurso.has(l.id)) repeticoesDeAndamentos.delete(l.id)
-        }, config.andamentosRepetirAposMs)
+        }, config.andamentosRepetirAposMs + retomadas * Math.min(60_000, config.andamentosRepetirAposMs))
         espera.unref(); esperas.set(l.id, espera)
         retomadas++
       } catch { /* análise ilegível */ }
@@ -1346,7 +1353,10 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
               db.prepare('update monitoramento_eventos set detalhe = ? where id = ?').run(cifrarJson(chaveCifra, novos, `evento:${evId}`), evId)
             }
             // Diário não consultado neste ciclo (suspenso): volta à fila em 6 horas, não em um intervalo inteiro.
-            const verificadoEm = erroDjen === 'nao_consultado' ? Math.min(config.agora(), corte + 6 * 3_600_000) : config.agora()
+            // Vale para qualquer erro do diário, mas uma vez só: se o erro se repete, o item espera o intervalo normal
+            // (cada volta reconsulta também o DataJud).
+            const jaTinhaErro = String(l.ultimo_erro ?? '').startsWith('publicacoes:')
+            const verificadoEm = erroDjen && !jaTinhaErro ? Math.min(config.agora(), corte + 6 * 3_600_000) : config.agora()
             db.prepare(`update monitorados set verificado_em = ?, ultimo_erro = ?, ultima_novidade_em = coalesce(?, ultima_novidade_em), estado = ? where id = ?`).run(
               verificadoEm, erroDjen ? `publicacoes:${erroDjen}` : null, novos.length ? config.agora() : null,
               // Conhecidos acumulam (até 6.000): se o DataJud devolver o processo vazio ou sem um

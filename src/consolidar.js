@@ -85,7 +85,7 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
         if (c.certidao?.consta) alerta('judicial', 'improbidade', `Consta registro no cadastro de condenações por improbidade e inelegibilidade do CNJ${c.quantidade ? ` (${c.quantidade})` : ''}: ler a certidão.`)
       } else if (c.tribunal === 'TCU') {
         const NOMES = { inabilitados: 'inabilitados para função pública', inidoneos: 'licitantes inidôneos', contasIrregulares: 'contas julgadas irregulares', finsEleitorais: 'contas irregulares com implicação eleitoral' }
-        if (c.certidao?.consta) alerta('judicial', 'sancao_tcu', `Consta registro no TCU (${(c.certidao.listas ?? []).map(l => (Object.hasOwn(NOMES, l) ? NOMES[l] : l)).join('; ') || 'lista não informada'}): conferir o acórdão no site do TCU.`)
+        if (c.certidao?.consta) alerta('judicial', 'sancao_tcu', `Consta registro no TCU (${(c.certidao.listas ?? []).map(l => (Object.hasOwn(NOMES, l) ? NOMES[l] : l)).join('; ') || 'lista não informada'}): conferir o acórdão no site do TCU.${c.certidao.listasNaoConsultadas ? ` ${c.certidao.listasNaoConsultadas} lista(s) do TCU não responderam: repetir a consulta.` : ''}`)
       } else if (c.certidao?.consta) {
         const listaPeloNome = (cobertura || []).some(o => [c.tribunal, 'BRASIL'].includes(o.tribunal) && o.meio === 'nome' && o.situacao === 'ok')
         alerta('judicial', 'acao_trabalhista', `A certidão do ${c.tribunal} é positiva: consta ação trabalhista. ${listaPeloNome ? 'A lista abaixo veio da busca pelo nome e pode não estar completa' : 'A lista não é obtida pelo CPF'}; ler a certidão e conferir com o titular.`)
