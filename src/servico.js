@@ -372,8 +372,12 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   // Processos confirmados como do titular em alguma análise dele (CPF na origem ou no texto, declarado, conferido).
   const cacheConfirmados = new Map()
   function confirmadosDoTitular(cpfHmac) {
-    const confirmados = new Set()
-    for (const o of db.prepare('select id, resultado from analises where cpf_hmac = ? and resultado is not null').all(cpfHmac)) {
+    // número → 1 (CPF na origem ou no texto, declarado) ou 2 (só conferência manual, que pode ser desfeita).
+    const confirmados = new Map()
+    const linhas = db.prepare('select id, resultado from analises where cpf_hmac = ? and resultado is not null').all(cpfHmac)
+    // Análise eliminada ou expirada não deixa a lista de números em memória.
+    if (cacheConfirmados.size > 200) { const vivas = new Set(db.prepare('select id from analises').all().map(x => x.id)); for (const k of cacheConfirmados.keys()) if (!vivas.has(k)) cacheConfirmados.delete(k) }
+    for (const o of linhas) {
       try {
         // Cada gravação do resultado gera um bloco cifrado diferente: o começo dele serve de chave para não
         // decifrar e reavaliar de novo uma análise que não mudou.
@@ -385,13 +389,13 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
           if (r.fontes?.judicial?.situacao === 'ok') {
             const t = titularDaAnalise(o.id, r)
             const la = avaliarIdentidades(r.fontes.judicial.dados.processos, r.andamentos?.processos, r.identidades, t.nomes, t.declarados)
-            for (const [n, v] of Object.entries(la)) if (v.conclusao === 'confirmado') lista.push(soDigitos(n))
+            for (const [n, v] of Object.entries(la)) if (v.conclusao === 'confirmado') lista.push([soDigitos(n), ['identificado_por_cpf', 'declarado_pelo_titular', 'cpf_no_texto'].some(s => v.sinais.includes(s)) ? 1 : 2])
           }
           if (cacheConfirmados.size >= 2000) cacheConfirmados.clear()
           doCache = { marca, lista }
           cacheConfirmados.set(o.id, doCache)
         }
-        for (const d of doCache.lista) confirmados.add(d)
+        for (const [d, nivel] of doCache.lista) if (confirmados.get(d) !== 1) confirmados.set(d, nivel)
       } catch { /* análise ilegível não confirma nada */ }
     }
     return confirmados
@@ -402,7 +406,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       const pendentes = db.prepare('select id, numero from monitorados where cpf_hmac = ? and confirmado = 0').all(cpfHmac)
       if (!pendentes.length) return
       const confirmados = confirmadosDoTitular(cpfHmac)
-      for (const m of pendentes) if (confirmados.has(soDigitos(decifrarJson(chaveCifra, m.numero, `monitorado:${m.id}:numero`)))) db.prepare('update monitorados set confirmado = 1 where id = ?').run(m.id)
+      for (const m of pendentes) { const nivel = confirmados.get(soDigitos(decifrarJson(chaveCifra, m.numero, `monitorado:${m.id}:numero`))); if (nivel) db.prepare('update monitorados set confirmado = ? where id = ?').run(nivel, m.id) }
     } catch { /* banco fechado */ }
   }
 
@@ -511,7 +515,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   function resumoAndamentos(feitos, numeros) {
     const valores = Object.values(feitos)
     const conta = s => valores.filter(v => v.situacao === s).length
-    return { ativos: conta('ativo'), encerrados: conta('encerrado'), indefinidos: conta('indefinida') + conta('nao_encontrado'), falhas: conta('falha'), naoConsultados: numeros.filter(n => !feitos[n]).length }
+    return { ativos: conta('ativo'), encerrados: conta('encerrado'), indefinidos: conta('indefinida') + conta('nao_encontrado'), falhas: numeros.filter(n => feitos[n]?.situacao === 'falha' && feitos[n].erro !== 'nao_consultado').length, naoConsultados: numeros.filter(n => !feitos[n] || feitos[n].erro === 'nao_consultado').length }
   }
   // Conferência pelo DJEN ligada: processo sem as partes lidas (ou com erro) ainda tem o que buscar.
   const usarDjen = Boolean(djen) && (config.publicacoes.ativo || config.identidadeDjen)
@@ -585,20 +589,22 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
         seguidosDjen = erro ? seguidosDjen + 1 : 0
         if (erro === 'limite_fornecedor' || seguidosDjen >= 3) break
       }
+      let semAutorizacao = false
       for (const cnj of alvo.filter(faltaDatajud)) {
         // Eliminada ou autorização revogada/vencida no meio do caminho: parar de consultar.
         if (!existe()) return
-        if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) break
+        if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) { semAutorizacao = true; break }
         const { resultado, erro } = await chamarDatajud(cnj, 'andamentos')
         // A consulta leva até minutos: se a autorização caiu nesse intervalo, o resultado é descartado.
-        if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) break
+        if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) { semAutorizacao = true; break }
         const { situacao: _s, erro: _e, ...doDjen } = feitos[cnj.formatado] ?? {}
         feitos[cnj.formatado] = { ...doDjen, ...(erro ? { situacao: 'falha', erro } : resumirProcesso(resultado)) }
         seguidosDatajud = erro ? seguidosDatajud + 1 : 0
         if (erro === 'limite_fornecedor' || seguidosDatajud >= 3) break
       }
-      // O que estava na rodada e não chegou a ser tentado (parada por erros seguidos) fica como falha, para a repetição pegar.
-      for (const cnj of alvo) if (!feitos[cnj.formatado]) feitos[cnj.formatado] = { situacao: 'falha', erro: 'nao_consultado' }
+      // O que estava na rodada e não chegou a ser tentado (parada por erros seguidos ou limite da fonte) fica marcado,
+      // para a repetição pegar. Parada por autorização encerrada não marca nada: não haverá repetição.
+      if (!semAutorizacao) for (const cnj of alvo) if (!feitos[cnj.formatado]) feitos[cnj.formatado] = { situacao: 'falha', erro: 'nao_consultado' }
       const final = fechar(feitos)
       gravarAndamentos(id, final)
       // Ficou faltando algo (falha ou limite da fonte): nova tentativa sozinha, poucas vezes e com espera.
@@ -804,13 +810,16 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
         const numero = doProcesso[0].numeroCnj
         const ident = antes[numero]
         const semDecisao = Object.fromEntries(Object.entries(atual.identidades ?? {}).filter(([n]) => soDigitos(n) !== digitos))
-        let outrasAnalises = 0, conferenciaDispensada = false
+        let outrasAnalises = 0, conferenciaDispensada = false, soDaMarca = false
+        // Marca no acompanhamento: 1 = veio de CPF/declaração numa análise (que pode já ter expirado); 2 = só de conferência manual.
+        const marca = Number(db.prepare('select max(confirmado) c from monitorados where cpf_hmac = ? and numero_hmac = ?').get(linha.cpf_hmac, nh)?.c ?? 0)
         if (decisao === 'titular') atual = { ...atual, identidades: { ...semDecisao, [numero]: { decisao: 'titular', por: operador, em } } }
         else if (decisao === 'pendente') {
           if (!ident.sinais.includes('conferido_na_revisao')) {
             // A confirmação pode ter ficado só no acompanhamento (a análise que a registrou expirou): desfazer tira a marca.
-            const marcado = db.prepare('select 1 from monitorados where cpf_hmac = ? and numero_hmac = ? and confirmado = 1').get(linha.cpf_hmac, nh)
-            if (!marcado || ident.conclusao === 'confirmado') throw new ErroServico(409, 'sem_decisao', `O processo ${numero} não tem confirmação manual a desfazer.`)
+            // Só a marca que veio de conferência manual: a que veio do CPF ou de declaração do titular não se desfaz.
+            if (marca !== 2 || ident.conclusao === 'confirmado') throw new ErroServico(409, 'sem_decisao', `O processo ${numero} não tem confirmação manual a desfazer.`)
+            soDaMarca = true
           } else atual = { ...atual, identidades: semDecisao }
           rebaixar.add(digitos)
         } else {
@@ -821,6 +830,10 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
               ? `O CPF do titular aparece no texto do processo ${numero}: não pode ser descartado como homônimo.`
               : `O processo ${numero} foi confirmado na revisão: desfaça a confirmação (decisao "pendente") antes de descartar.`)
           }
+          // Confirmado no acompanhamento por uma análise que já expirou: o descarte apagaria o acompanhado.
+          if (marca) throw new ErroServico(409, 'identidade_confirmada', marca === 2
+            ? `O processo ${numero} está confirmado no acompanhamento por conferência manual: desfaça a confirmação (decisao "pendente") antes de descartar.`
+            : `O processo ${numero} foi confirmado como do titular (CPF ou declaração) em análise anterior e está em acompanhamento: não pode ser descartado como homônimo.`)
           // A conferência pelo DJEN ainda não leu este processo: o CPF do titular pode estar no texto.
           // Quando ela não pode mais ser feita (autorização encerrada, diário fora), quem decide assume isso por escrito: semConferencia.
           const faltaConferir = faltaDjen(Object.entries(atual.andamentos?.processos ?? {}).find(([n]) => soDigitos(n) === digitos)?.[1]) && analisarNumeroCnj(numero).erro === undefined
@@ -870,9 +883,9 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
             auditar(operador, 'monitoramento.encerrado', mon.id, { motivo: 'homonimo' })
           }
         }
-        auditar(operador, 'analise.identidade_decidida', linha.id, { decisao, processo: nh, conclusaoAnterior: ident.conclusao, sinais: ident.sinais, ...(outrasAnalises ? { outrasAnalises } : {}), ...(conferenciaDispensada ? { semConferencia: true } : {}) })
+        auditar(operador, 'analise.identidade_decidida', linha.id, { decisao, processo: nh, conclusaoAnterior: ident.conclusao, sinais: ident.sinais, ...(soDaMarca ? { marcaDoAcompanhamento: true } : {}), ...(outrasAnalises ? { outrasAnalises } : {}), ...(conferenciaDispensada ? { semConferencia: true } : {}) })
         // Do homônimo não fica o número; das demais decisões, sim.
-        itens.push({ decisao, conclusaoAnterior: ident.conclusao, ...(conferenciaDispensada ? { semConferencia: true } : {}), ...(decisao === 'homonimo' ? {} : { numero }) })
+        itens.push({ decisao, conclusaoAnterior: ident.conclusao, ...(soDaMarca ? { marcaDoAcompanhamento: true } : {}), ...(conferenciaDispensada ? { semConferencia: true } : {}), ...(decisao === 'homonimo' ? {} : { numero }) })
       }
       atual = { ...atual, decisoesIdentidade: [...(atual.decisoesIdentidade ?? []), { em, por: operador, nota: textoNota, itens }].slice(-50) }
       atual = reabrirRevisao(linha, atual, operador)

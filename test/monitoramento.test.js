@@ -700,7 +700,7 @@ test('identidade (rodada 3): descarte sem conferência só com declaração expl
   const deA = acesso.analises.find(x => x.id === a.id)
   assert.ok(deA.decisoesIdentidade.every(d => d.nota === undefined && d.notaOmitida === true))
   // A confirmação fica no acompanhamento: continua valendo depois que as análises expiram.
-  assert.equal(ctx.db.prepare('select confirmado c from monitorados where id = ?').get(m.id).c, 1)
+  assert.equal(ctx.db.prepare('select confirmado c from monitorados where id = ?').get(m.id).c, 2)
   ctx.db.prepare('delete from analises').run()
   acesso = ctx.servico.dadosDoTitular('admin', { cpf: CPF })
   assert.equal(acesso.analises.length, 0)
@@ -892,11 +892,31 @@ test('acompanhamento: a marca de confirmado pode ser desfeita depois que a anál
   const [m] = ctx.servico.incluirMonitoramento('op1', aut.id, { numeros: [N] }).incluidos
   const marca = () => ctx.db.prepare('select confirmado c from monitorados where id = ?').get(m.id).c
   ctx.servico.decidirIdentidade('op2', a.id, { nota: 'É o titular', decisoes: [{ numero: N, decisao: 'titular' }] })
-  assert.equal(marca(), 1)
+  assert.equal(marca(), 2)
   ctx.db.prepare('delete from analises').run() // como no expurgo, 30 dias depois
   const b = await analisar()
-  assert.equal(marca(), 1, 'a análise nova não confirma nem desfaz sozinha')
+  assert.equal(marca(), 2, 'a análise nova não confirma nem desfaz sozinha')
   ctx.servico.decidirIdentidade('op2', b.id, { nota: 'Confirmação antiga não se sustenta', decisoes: [{ numero: N, decisao: 'pendente' }] })
   assert.equal(marca(), 0)
   assert.throws(() => ctx.servico.decidirIdentidade('op2', b.id, { nota: 'de novo', decisoes: [{ numero: N, decisao: 'pendente' }] }), e => e.codigo === 'sem_decisao')
+})
+
+test('acompanhamento: marca que veio do CPF não se desfaz nem deixa descartar; autorização encerrada no meio não vira falha', async () => {
+  const dj = datajudFalso()
+  const N = cnj('5009002', '2025', '8', '19', '0001')
+  let por = 'cpf'
+  const judicial = { nome: 'fixo', consultar: async () => ({ dados: { completo: true, processos: [{ numeroCnj: N, polo: 'Réu', situacao: 'Ativo', identificadoPor: por }] }, custoCentavos: 0 }) }
+  const ctx = montar({ datajud: dj, env: { ANDAMENTOS_REPETICOES: '0' }, fornecedores: { judicial } })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const analisar = async () => { const x = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] }); await ctx.servico.aguardarSegundoPlano(); return x }
+  await analisar()
+  const [m] = ctx.servico.incluirMonitoramento('op1', aut.id, { numeros: [N] }).incluidos
+  const marca = () => ctx.db.prepare('select confirmado c from monitorados where id = ?').get(m.id)?.c
+  assert.equal(marca(), 1)
+  ctx.db.prepare('delete from analises').run()
+  por = 'nome'
+  const b = await analisar()
+  assert.throws(() => ctx.servico.decidirIdentidade('op2', b.id, { nota: 'tentativa', decisoes: [{ numero: N, decisao: 'pendente' }] }), e => e.codigo === 'sem_decisao')
+  assert.throws(() => ctx.servico.decidirIdentidade('op2', b.id, { nota: 'tentativa', semConferencia: true, decisoes: [{ numero: N, decisao: 'homonimo' }] }), e => e.codigo === 'identidade_confirmada')
+  assert.equal(marca(), 1)
 })

@@ -43,7 +43,7 @@ function processoHtml(p, extra = {}) {
     <article class="processo">
       <h3>${esc(p.numeroCnj)} <small>titular como ${esc(p.polo)}</small></h3>
       <p>${ident ? selo(rotulo(IDENTIDADE, ident.conclusao)) : (p.revisarIdentidade ? selo(IDENTIDADE.sem_sinal) : '')}
-         ${extra.situacao ? selo(rotulo(SITUACAO, extra.situacao)) : selo(['neutro', 'Situação ainda não consultada'])}
+         ${extra.situacao === 'falha' && extra.erro === 'nao_consultado' ? selo(['neutro', 'Não consultado nesta rodada']) : extra.situacao ? selo(rotulo(SITUACAO, extra.situacao)) : selo(['neutro', 'Situação ainda não consultada'])}
          ${p.naoDeclarado ? selo(['aviso', 'Não declarado pelo titular']) : ''}</p>
       ${extra.resumo?.texto ? `<p class="resumo">${esc(extra.resumo.texto)}</p>` : ''}
       ${extra.resumo?.desfecho?.trecho ? `<p class="meta">Trecho que baseou o desfecho estimado${extra.resumo.desfecho.documento ? ` (${esc(extra.resumo.desfecho.documento)})` : ''}: “${esc(extra.resumo.desfecho.trecho)}”</p>` : ''}

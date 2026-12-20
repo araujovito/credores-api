@@ -86,6 +86,7 @@ function criarDjen(env = {}) {
   // A busca do DJEN é aproximada: os demais nomes são descartados em memória.
   // aceitos: outras grafias do mesmo titular (ex.: nome do termo e da Receita).
   // tetoPaginas: quem chama com mais de uma grafia divide as páginas, para não gastar a janela de 20 requisições só na busca.
+  const SIGLA_DO_DIARIO = { 'TRE-DF': 'TRE-DFT' }
   const SUPERIORES = new Set(['STF', 'STJ', 'TST', 'TSE', 'STM', 'CNJ', 'CJF', 'CSJT', 'TNU'])
   async function buscarPorNome(nome, tribunal, { signal, aceitos = [], tetoPaginas = maxPaginas } = {}) {
     exigirTribunaisPermitidos([tribunal])
@@ -108,7 +109,7 @@ function criarDjen(env = {}) {
         if (!item || typeof item !== 'object') continue
         // Página repetida pelo servidor não conta como lida de novo.
         // Sem id, a chave junta o conteúdo, o número do processo e os destinatários.
-        const idItem = ['string', 'number'].includes(typeof item.id) ? String(item.id) : `${identificador(item)}|${String(item.numeroprocessocommascara ?? '').slice(0, 30)}|${JSON.stringify(item.destinatarios ?? '').slice(0, 300)}`
+        const idItem = ['string', 'number'].includes(typeof item.id) ? String(item.id) : `${identificador(item)}|${sha256(String(item.texto ?? '')).toString('hex').slice(0, 16)}|${String(item.numeroprocessocommascara ?? '').slice(0, 30)}|${JSON.stringify(item.destinatarios ?? '').slice(0, 300)}`
         if (idItem && vistos.has(idItem)) continue
         if (idItem) vistos.add(idItem)
         novos++
@@ -123,13 +124,14 @@ function criarDjen(env = {}) {
         // em que o polo pode vir invertido) só vale enquanto não houver uma da origem.
         const sigla = typeof item.siglaTribunal === 'string' && /^[A-Z0-9-]{2,10}$/.test(item.siglaTribunal) && item.siglaTribunal !== 'BRASIL' ? item.siglaTribunal : null
         const origem = analisarNumeroCnj(numero).tribunal ?? null
-        // "Da origem" = não é de tribunal superior. Comparar com a sigla derivada do número não serve: o diário usa
-        // siglas próprias (conferido em 20/12/2026: TRE-DF no diário, TRE-DFT no DataJud).
-        const daOrigem = Boolean(sigla) && !SUPERIORES.has(sigla)
-        if (anterior && ((anterior.daOrigem && !daOrigem) || (anterior.daOrigem === daOrigem && (anterior.ultimaPublicacao || '') >= (data || '')))) continue
+        // Preferência: 2 = publicação do tribunal do número; 1 = de outro tribunal que não é superior (carta
+        // precatória, declínio de competência); 0 = de tribunal superior ou sem sigla. O diário usa siglas
+        // próprias (conferido em 20/12/2026: TRE-DF no diário, TRE-DFT no DataJud).
+        const daOrigem = !sigla || SUPERIORES.has(sigla) ? 0 : origem && (SIGLA_DO_DIARIO[sigla] ?? sigla) === origem ? 2 : 1
+        if (anterior && (anterior.daOrigem > daOrigem || (anterior.daOrigem === daOrigem && (anterior.ultimaPublicacao || '') >= (data || '')))) continue
         processos.set(numero, {
           numeroCnj: numero,
-          tribunal: tribunal !== 'BRASIL' ? tribunal : (daOrigem ? sigla : origem ?? sigla) ?? 'Não informado',
+          tribunal: tribunal !== 'BRASIL' ? tribunal : origem ?? sigla ?? 'Não informado',
           daOrigem,
           polo: poloDe(meu.polo),
           ...(texto(item.nomeClasse) ? { classe: texto(item.nomeClasse) } : {}),
@@ -159,7 +161,8 @@ function criarDjen(env = {}) {
   // publicado no diário; petições e documentos não aparecem aqui.
   // Identificador estável da comunicação: o do próprio DJEN; sem ele, o texto bruto.
   // Não depende de como o texto é limpo, cortado ou ocultado aqui.
-  const identificador = i => String(i.id ?? i.hash ?? `${i.data_disponibilizacao}|${i.tipoDocumento}|${String(i.texto ?? '').length}|${String(i.texto ?? '').slice(0, 200)}`)
+  const escalar = v => (['string', 'number'].includes(typeof v) && v !== '' ? v : undefined)
+  const identificador = i => String(escalar(i.id) ?? escalar(i.hash) ?? `${i.data_disponibilizacao}|${i.tipoDocumento}|${String(i.texto ?? '').length}|${String(i.texto ?? '').slice(0, 200)}`)
   const chaveEstavel = i => `p2|${sha256(identificador(i)).toString('hex').slice(0, 24)}`
 
   async function publicacoesDoProcesso(digitos, { signal, maximo = 5, maxCaracteres = 6000, cpf, nomes = [] } = {}) {

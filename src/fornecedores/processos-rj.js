@@ -86,6 +86,7 @@ function criar({ env }) {
   for (const t of porCpf) if (!SERVICOS_CPF[t] && !['TRT1', 'CNIA', 'TCU'].includes(t)) throw new Error(`PROCESSOS_RJ_CPF: tribunal sem serviço por CPF: ${t}`)
   const porNome = exigirTribunaisPermitidos(listaConfigurada(env.PROCESSOS_RJ_DJEN, []))
   if (porNome.includes('BRASIL') && porNome.length > 1) throw new Error('PROCESSOS_RJ_DJEN: BRASIL já cobre todos os tribunais; use sozinho')
+  if (porNome.length > 8) throw new Error('PROCESSOS_RJ_DJEN: no máximo 8 tribunais (o diário aceita 20 requisições por janela); para mais, use BRASIL')
   if (!porCpf.length && !porNome.length) throw new Error('PROCESSOS_RJ_CPF e PROCESSOS_RJ_DJEN vazios: nada a consultar')
   const cliente = porCpf.length ? criarCliente(env) : null
   const djen = porNome.length ? criarDjen(env) : null
@@ -178,7 +179,7 @@ function criar({ env }) {
         for (const p of partes.flatMap(x => x.processos)) {
           const a = juntos.get(p.numeroCnj)
           // Mesma preferência da leitura: publicação do tribunal de origem vence a de tribunal superior; depois, a mais recente.
-          if (!a || (Boolean(p.daOrigem) && !a.daOrigem) || (Boolean(p.daOrigem) === Boolean(a.daOrigem) && (a.ultimaPublicacao || '') < (p.ultimaPublicacao || ''))) juntos.set(p.numeroCnj, p)
+          if (!a || Number(p.daOrigem) > Number(a.daOrigem) || (Number(p.daOrigem) === Number(a.daOrigem) && (a.ultimaPublicacao || '') < (p.ultimaPublicacao || ''))) juntos.set(p.numeroCnj, p)
         }
         return { completo: partes.every(x => x.completo), processos: [...juntos.values()].map(({ daOrigem, ...p }) => p) }
       }

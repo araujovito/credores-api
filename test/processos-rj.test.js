@@ -512,6 +512,6 @@ test('RJ (BRASIL): sigla do diário diferente da derivada do número ainda conta
   try {
     const a = processosRj.criar({ env: { INFOSIMPLES_TOKEN: 'tk', DJEN_URL: url, PROCESSOS_RJ_CPF: '', PROCESSOS_RJ_DJEN: 'BRASIL' } })
     const r = validarResposta('judicial', await a.consultar({ cpf: '52998224725', nome: 'Marina Exemplo' }), 1e6)
-    assert.deepEqual(r.dados.processos.map(p => [p.tribunal, p.polo]), [['TRE-DF', 'Réu']])
+    assert.deepEqual(r.dados.processos.map(p => [p.tribunal, p.polo]), [['TRE-DFT', 'Réu']])
   } finally { await fechar(s) }
 })
