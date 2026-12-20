@@ -65,7 +65,8 @@ async function principal({ env = process.env, entrada = process.stdin, saida = p
       const texto = await r.text()
       if (!r.ok) {
         let erro; try { erro = JSON.parse(texto).erro } catch { /* resposta não é JSON */ }
-        throw new Error(`${metodo} ${caminho} -> ${r.status} ${erro?.codigo ?? ''} ${erro?.mensagem ?? ''}`.trim())
+        // A mensagem vem do servidor: sem caracteres de controle no terminal.
+        throw new Error(`${metodo} ${caminho} -> ${r.status} ${erro?.codigo ?? ''} ${erro?.mensagem ?? ''}`.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim())
       }
       return r.headers.get('content-type')?.includes('json') ? JSON.parse(texto) : texto
     }
@@ -77,9 +78,11 @@ async function principal({ env = process.env, entrada = process.stdin, saida = p
     if (env.CREDORES_AUTORIZACAO_ID) {
       // Retomada: a autorização já foi registrada numa execução anterior.
       if (!UUID.test(env.CREDORES_AUTORIZACAO_ID)) throw new Error('CREDORES_AUTORIZACAO_ID não é um identificador válido.')
+      // Sem o id da operação seria uma análise nova, com consultas pagas de novo: retomar exige os dois.
+      if (!env.CREDORES_ID_OPERACAO) throw new Error('Para retomar, informe também CREDORES_ID_OPERACAO (o comando completo foi mostrado quando a análise parou).')
       autorizacao = await chamar('GET', `/v1/autorizacoes/${env.CREDORES_AUTORIZACAO_ID}`)
       fontes = autorizacao.escopos
-      dizer(`Retomando com a autorização ${autorizacao.id} (fontes: ${fontes.join(', ')}).`)
+      dizer(`Retomando com a autorização ${autorizacao.id}, de ${autorizacao.titular?.nome ?? '?'} (CPF ${autorizacao.titular?.cpfMascarado ?? '?'}; fontes: ${fontes.join(', ')}).`)
     } else {
       const arquivoTermo = await perguntar('Arquivo do termo assinado (PDF, PNG ou JPG)')
       const tipo = TIPOS[path.extname(arquivoTermo).toLowerCase()]
