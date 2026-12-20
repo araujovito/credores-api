@@ -21,6 +21,7 @@ const ROTAS = [
   ['GET', '/v1/analises', (s, r) => ({ analises: s.listarAnalises(r.operador, r.q) })],
   ['GET', '/v1/analises/:id', (s, r) => s.obterAnalise(r.operador, r.p.id)],
   ['GET', '/v1/analises/:id/documentos/:doc', (s, r) => arquivo(s.obterDocumento(r.operador, r.p.id, r.p.doc))],
+  ['POST', '/v1/analises/:id/andamentos', (s, r) => s.atualizarAndamentos(r.operador, r.p.id)],
   ['POST', '/v1/analises/:id/revisao', (s, r) => s.revisarAnalise(r.operador, r.p.id, r.corpo)],
   ['POST', '/v1/titulares/acesso', (s, r) => s.dadosDoTitular(r.operador, r.corpo)],
   ['POST', '/v1/titulares/eliminacao', (s, r) => s.eliminarTitular(r.operador, r.corpo)],
@@ -35,7 +36,8 @@ const ROTAS = [
   ['GET', '/v1/auditoria', (s, r) => ({ eventos: s.listarAuditoria(r.operador, r.q) })],
 ].map(([metodo, padrao, fn, status = 200]) => ({
   metodo, fn, status,
-  regex: new RegExp('^' + padrao.replace(/:(\w+)/g, '(?<$1>[A-Za-z0-9-]{1,64})') + '$'),
+  literal: !padrao.includes(':'),
+  regex: new RegExp('^' + padrao.replace(/:(\w+)/g, '(?<$1>[A-Za-z0-9.-]{1,64})') + '$'),
 }))
 
 const arquivo = doc => ({ arquivo: doc })
@@ -49,6 +51,9 @@ function responderJson(res, status, corpo) {
 function lerCorpo(req, limite) {
   return new Promise((ok, falhar) => {
     const tipo = (req.headers['content-type'] || '').split(';')[0].trim()
+    // POST sem corpo (ex.: encerramento, expurgo) não precisa declarar tipo.
+    const semCorpo = !req.headers['transfer-encoding'] && !(Number(req.headers['content-length']) > 0)
+    if (semCorpo && !tipo) return ok({})
     if (tipo !== 'application/json') return falhar(new ErroServico(415, 'tipo_nao_suportado', 'Envie Content-Type: application/json.'))
     const grande = () => new ErroServico(413, 'corpo_grande', 'Corpo da requisição acima do limite.')
     if (Number(req.headers['content-length']) > limite * 4) { req.destroy(); return falhar(grande()) }
@@ -79,7 +84,9 @@ function criarServidor({ servico, config, log = console }) {
     res.setHeader('x-requisicao', idRequisicao)
     const url = new URL(req.url, 'http://local')
     let operador = '-'
-    res.on('finish', () => log.info?.(`${new Date().toISOString()} ${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - inicio}ms operador=${operador} req=${idRequisicao}`))
+    // Número de processo na URL não vai para o log (ligado a um titular, é dado pessoal).
+    const caminhoLog = url.pathname.replace(/^(\/v1\/processos\/).+/, '$1…')
+    res.on('finish', () => log.info?.(`${new Date().toISOString()} ${req.method} ${caminhoLog} ${res.statusCode} ${Date.now() - inicio}ms operador=${operador} req=${idRequisicao}`))
 
     try {
       if (req.method === 'GET' && url.pathname === '/saude') return responderJson(res, 200, { ok: true })
@@ -91,12 +98,15 @@ function criarServidor({ servico, config, log = console }) {
         throw new ErroServico(401, 'nao_autenticado', 'Chave de API ausente ou inválida.')
       }
       operador = req.headers['x-operador'] || ''
-      if (!OPERADOR.test(operador)) {
+      // "sistema" é o operador das rotinas automáticas na auditoria: não pode ser declarado de fora.
+      if (!OPERADOR.test(operador) || operador.toLowerCase() === 'sistema') {
         operador = '-'
         throw new ErroServico(400, 'operador_obrigatorio', 'Informe X-Operador com o identificador do usuário no sistema de origem.')
       }
 
-      const candidatas = ROTAS.filter(r => r.regex.test(url.pathname))
+      // Caminho literal (ex.: /v1/monitoramento/verificacao) tem preferência sobre o parametrizado (/:id).
+      const casam = ROTAS.filter(r => r.regex.test(url.pathname))
+      const candidatas = casam.some(r => r.literal) ? casam.filter(r => r.literal) : casam
       if (!candidatas.length) throw new ErroServico(404, 'rota_inexistente', 'Rota inexistente.')
       const rota = candidatas.find(r => r.metodo === req.method)
       if (!rota) { res.setHeader('allow', candidatas.map(r => r.metodo).join(', ')); throw new ErroServico(405, 'metodo_nao_permitido', 'Método não permitido.') }

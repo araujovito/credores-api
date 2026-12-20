@@ -37,6 +37,9 @@ function iniciar(env = process.env) {
     setTimeout(ciclo, 60_000).unref()
   }
 
+  if (!['127.0.0.1', '::1', 'localhost'].includes(config.host)) {
+    console.warn(`AVISO: ouvindo em ${config.host} sem TLS. Fora da própria máquina, a chave de API e os dados trafegam em claro: use um proxy com HTTPS na frente.`)
+  }
   const servidor = criarServidor({ servico, config })
   servidor.listen(config.porta, config.host, () => {
     const { address, port } = servidor.address()

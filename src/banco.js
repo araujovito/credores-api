@@ -79,8 +79,8 @@ create table if not exists monitorados (
   criado_em integer not null,
   verificado_em integer,
   ultimo_erro text,
-  total_movimentos integer,
-  ultimo_movimento_em text,
+  total_movimentos integer,          -- sem uso: o total fica no estado cifrado
+  ultimo_movimento_em text,          -- sem uso: idem (em claro, ajudaria a reencontrar o processo)
   ultima_novidade_em integer,
   estado blob,                       -- cifrado: resumo do DataJud
   unique (autorizacao_id, numero_hmac)

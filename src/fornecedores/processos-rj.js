@@ -23,7 +23,7 @@
 const { criarCliente, isoDeBr, somaCustos } = require('./infosimples')
 const { ErroFonte } = require('./contrato')
 const { criarDjen, exigirTribunaisPermitidos } = require('../djen')
-const { normalizarNome } = require('../cpf')
+const { chaveNome } = require('../cpf')
 
 const SERVICOS_CPF = {
   TJRJ: { servico: 'tribunal/tjrj/processo-eproc', lista: 'lista_processos' },
@@ -46,12 +46,12 @@ const nomesDe = v => (Array.isArray(v) ? v : v === undefined || v === null ? [] 
 // A busca foi pelo CPF: o processo é do titular. O polo vem do nome dele
 // entre autores e réus; se o nome não aparece (ex.: nome abreviado), fica
 // "Não identificado" e o nome do processo não vira parteNome.
-function converterItemCpf(item, tribunal, nomeTitular) {
+function converterItemCpf(item, tribunal, nomesTitular) {
   const numeroCnj = mascaraCnj(item?.numero_processo)
   if (!numeroCnj) return null
-  const alvo = normalizarNome(nomeTitular)
-  const autor = nomesDe(item.autor).find(n => normalizarNome(n) === alvo)
-  const reu = nomesDe(item.reu).find(n => normalizarNome(n) === alvo)
+  const alvos = new Set([nomesTitular].flat().map(chaveNome))
+  const autor = nomesDe(item.autor).find(n => alvos.has(chaveNome(n)))
+  const reu = nomesDe(item.reu).find(n => alvos.has(chaveNome(n)))
   const ultimo = texto(item.ultimo_evento)
   return {
     numeroCnj,
@@ -76,20 +76,24 @@ function criar({ env }) {
   if (!porCpf.length && !porNome.length) throw new Error('PROCESSOS_RJ_CPF e PROCESSOS_RJ_DJEN vazios: nada a consultar')
   const cliente = porCpf.length ? criarCliente(env) : null
   const djen = porNome.length ? criarDjen(env) : null
-  const limiteMs = Number(env.TEMPO_LIMITE_MS_JUDICIAL || env.TEMPO_LIMITE_MS || 90000)
+  const limitePadraoMs = Number(env.TEMPO_LIMITE_MS_JUDICIAL || 90000)
 
-  async function listaPorCpf(tribunal, cpf, nome, signal) {
+  const invalida = r => Object.assign(new ErroFonte('resposta_invalida'), Number.isSafeInteger(r.custoCentavos) ? { custoCentavos: r.custoCentavos } : {})
+
+  async function listaPorCpf(tribunal, cpf, nomes, signal, limiteMs) {
     const { servico, lista } = SERVICOS_CPF[tribunal]
     const r = await cliente.chamar(servico, { cpf }, { signal, limiteMs, aceitar: [612] })
-    const itens = r.code === 612 ? [] : (r.data[0]?.[lista] ?? [])
-    if (!Array.isArray(itens)) throw new ErroFonte('resposta_invalida')
-    return { processos: itens.map(i => converterItemCpf(i, tribunal, nome)).filter(Boolean), custoCentavos: r.custoCentavos }
+    // Só o 612 significa "nenhum processo". Um 200 sem a lista esperada é resposta
+    // fora do formato: tratar como vazio daria um falso "nada consta" (e já foi cobrado).
+    const itens = r.code === 612 ? [] : r.data[0]?.[lista]
+    if (!Array.isArray(itens)) throw invalida(r)
+    return { processos: itens.map(i => converterItemCpf(i, tribunal, nomes)).filter(Boolean), custoCentavos: r.custoCentavos }
   }
 
-  async function certidaoTrt1(cpf, signal) {
+  async function certidaoTrt1(cpf, signal, limiteMs) {
     const r = await cliente.chamar('tribunal/trt1/ceat', { cpf }, { signal, limiteMs })
     const d = r.data[0] || {}
-    if (typeof d.conseguiu_emitir_certidao_negativa !== 'boolean') throw new ErroFonte('resposta_invalida')
+    if (typeof d.conseguiu_emitir_certidao_negativa !== 'boolean') throw invalida(r)
     const documentos = await cliente.comprovante(r.j, 'certidao-trt1', signal)
     return {
       certidao: {
@@ -106,10 +110,23 @@ function criar({ env }) {
 
   return {
     nome: 'processos-rj',
-    async consultar({ cpf, nome, signal }) {
+    // nomes: grafias do titular (a do termo e, quando o serviço tem, a da
+    // Receita). O DJEN é consultado com cada grafia diferente, no máximo duas.
+    async consultar({ cpf, nome, nomes, signal, limiteMs = limitePadraoMs }) {
+      const grafias = [...new Map([nome, ...(nomes || [])].filter(Boolean).map(n => [chaveNome(n), n])).values()].slice(0, 2)
+      async function porNomeNoDjen(tribunal) {
+        const partes = []
+        for (const g of grafias) partes.push(await djen.buscarPorNome(g, tribunal, { signal, aceitos: grafias }))
+        const juntos = new Map()
+        for (const p of partes.flatMap(x => x.processos)) {
+          const a = juntos.get(p.numeroCnj)
+          if (!a || (a.ultimaPublicacao || '') < (p.ultimaPublicacao || '')) juntos.set(p.numeroCnj, p)
+        }
+        return { completo: partes.every(x => x.completo), processos: [...juntos.values()] }
+      }
       const tarefas = [
-        ...porCpf.map(t => ({ tribunal: t, meio: t === 'TRT1' ? 'certidao' : 'cpf', fazer: () => (t === 'TRT1' ? certidaoTrt1(cpf, signal) : listaPorCpf(t, cpf, nome, signal)) })),
-        ...porNome.map(t => ({ tribunal: t, meio: 'nome', fazer: () => djen.buscarPorNome(nome, t, { signal }) })),
+        ...porCpf.map(t => ({ tribunal: t, meio: t === 'TRT1' ? 'certidao' : 'cpf', fazer: () => (t === 'TRT1' ? certidaoTrt1(cpf, signal, limiteMs) : listaPorCpf(t, cpf, grafias, signal, limiteMs)) })),
+        ...porNome.map(t => ({ tribunal: t, meio: 'nome', fazer: () => porNomeNoDjen(t) })),
       ]
       const resultados = await Promise.allSettled(tarefas.map(t => t.fazer()))
 

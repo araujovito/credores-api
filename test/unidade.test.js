@@ -92,3 +92,24 @@ test('custos: recusa preços vazios e calcula franquia, mínimo e excedente', ()
   assert.equal(trinta.jusfy.basico.custo, 100)
   assert.equal(cinquenta.jusfy.basico.custo, 100 + 60 * 2)
 })
+
+test('backup: cópia consistente, legível como SQLite, e limpeza das cópias antigas', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
+  const { DatabaseSync } = require('node:sqlite')
+  const { fazerBackup } = require('../scripts/backup')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'credores-bk-'))
+  try {
+    const banco = path.join(dir, 'dados', 'c.db')
+    fs.mkdirSync(path.dirname(banco))
+    const db = new DatabaseSync(banco); db.exec('create table t (x); insert into t values (42)'); db.close()
+    const env = { BANCO: banco, BACKUP_DIR: path.join(dir, 'bk'), BACKUP_MANTER_DIAS: '90', RETENCAO_ANALISE_DIAS: '30' }
+    const antigo = path.join(dir, 'bk', 'credores-20200101-000000.db')
+    fs.mkdirSync(path.dirname(antigo)); fs.writeFileSync(antigo, 'x'); fs.utimesSync(antigo, new Date('2020-01-01'), new Date('2020-01-01'))
+    const r = fazerBackup(env)
+    assert.equal(r.manterDias, 30, 'nunca guarda além da retenção das análises')
+    assert.equal(r.apagados, 1)
+    assert.ok(!fs.existsSync(antigo))
+    const copia = new DatabaseSync(r.destino); assert.equal(copia.prepare('select x from t').get().x, 42); copia.close()
+    assert.equal(fs.statSync(r.destino).mode & 0o777, 0o600)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})

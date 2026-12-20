@@ -23,7 +23,8 @@ function criar({ fonte, env }) {
       const r = await requisitarJson(url, {
         metodo: 'POST',
         cabecalhos: { authorization: `Bearer ${token}` },
-        corpo: { fonte, cpf, nome, nascimento, nomeMae },
+        // Nascimento e nome da mãe só vão para as fontes que identificam a pessoa por eles.
+        corpo: { fonte, cpf, nome, ...(['cadastro', 'criminal'].includes(fonte) ? { nascimento, nomeMae } : {}) },
         idempotencia, signal,
       })
       const documentos = Array.isArray(r?.documentos) ? r.documentos.map(d => {

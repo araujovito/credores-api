@@ -20,4 +20,9 @@ const mascararCpf = d => `***.${d.slice(3, 6)}.${d.slice(6, 9)}-**`
 const normalizarNome = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '')
   .toUpperCase().replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim()
 
-module.exports = { normalizarCpf, mascararCpf, normalizarNome }
+// Chave para comparar nomes de pessoa entre fontes: além de acentos e caixa,
+// ignora as partículas (de, da, do, dos, das, e), que os sistemas dos
+// tribunais ora gravam, ora omitem.
+const chaveNome = s => normalizarNome(s).split(' ').filter(p => !['DE', 'DA', 'DO', 'DOS', 'DAS', 'E'].includes(p)).join(' ')
+
+module.exports = { normalizarCpf, mascararCpf, normalizarNome, chaveNome }

@@ -43,8 +43,8 @@ function falso({ infosimples = {}, djen = {} } = {}) {
         pedidos.push({ servico: 'djen', p: q })
         const r = djen[q.siglaTribunal]?.(q)
         if (r === 429) { res.statusCode = 429; return res.end('{}') }
-        const items = r ?? []
-        return res.end(JSON.stringify({ status: 'success', count: items.length, items }))
+        const items = Array.isArray(r) ? r : r?.items ?? []
+        return res.end(JSON.stringify({ status: 'success', count: r?.count ?? items.length, items }))
       }
       res.statusCode = 404; res.end('{}')
     })
@@ -165,7 +165,7 @@ test('DJEN: recusa Justiça do Trabalho pelo nome (Res. CNJ 121/2010) e nome de 
 
 test('DJEN: pagina até o limite e marca incompleto quando sobra', async () => {
   const cheia = Array.from({ length: 100 }, (_, i) => publicacao(cnj(String(1000000 + i), '2025', '8', '19', '0001'), 'TJRJ', [['MARINA EXEMPLO', 'P']]))
-  const f = falso({ djen: { TJRJ: () => cheia } })
+  const f = falso({ djen: { TJRJ: () => ({ items: cheia, count: 250 }) } })
   const url = await ouvir(f.s)
   try {
     const r = await criarDjen({ DJEN_URL: url, DJEN_MAX_PAGINAS: '2' }).buscarPorNome('Marina Exemplo', 'TJRJ')
@@ -174,5 +174,67 @@ test('DJEN: pagina até o limite e marca incompleto quando sobra', async () => {
     assert.deepEqual(f.pedidos.map(p => p.p.pagina), ['1', '2'])
     assert.equal(f.pedidos[0].p.itensPorPagina, '100')
     assert.equal(r.processos.length, 100)
+  } finally { await fechar(f.s) }
+})
+
+test('nome: partículas ignoradas, grafia da Receita também é buscada, judicial espera o cadastro', async () => {
+  const { chaveNome } = require('../src/cpf')
+  assert.equal(chaveNome('Ana Carolina de Andrade Cabral'), chaveNome('ANA CAROLINA ANDRADE CABRAL'))
+  assert.notEqual(chaveNome('Ana Carolina Cabral'), chaveNome('Ana Carolina de Andrade Cabral'))
+
+  const f = falso({ djen: { TJRJ: q => q.nomeParte === 'MARINA EXEMPLO DOS SANTOS'
+    ? [publicacao(P2, 'TJRJ', [['MARINA EXEMPLO SANTOS', 'P']])]
+    : [publicacao(P1, 'TJRJ', [['Marina Exemplo', 'A']])] } })
+  const url = await ouvir(f.s)
+  try {
+    const a = processosRj.criar({ env: { DJEN_URL: url, PROCESSOS_RJ_CPF: '', PROCESSOS_RJ_DJEN: 'TJRJ' } })
+    const r = await a.consultar({ cpf: '52998224725', nome: 'Marina Exemplo', nomes: ['Marina Exemplo', 'MARINA EXEMPLO DOS SANTOS'] })
+    assert.deepEqual(r.dados.processos.map(p => p.numeroCnj).sort(), [P1, P2].sort(), 'acha pelas duas grafias')
+    assert.deepEqual(f.pedidos.map(p => p.p.nomeParte), ['Marina Exemplo', 'MARINA EXEMPLO DOS SANTOS'])
+
+    // No serviço: o nome da Receita chega ao fornecedor judicial.
+    const { montar, autorizacaoValida, idOp } = require('./ajuda')
+    let recebido
+    const ctx = montar({ fornecedores: {
+      cadastro: { nome: 'c', consultar: async () => ({ dados: { nome: 'MARINA EXEMPLO DOS SANTOS', nascimento: '1987-05-14', situacao: 'Regular' } }) },
+      judicial: { nome: 'j', consultar: async p => { recebido = p.nomes; return { dados: { completo: true, processos: [] } } } },
+    } })
+    const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+    await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['cadastro', 'judicial'] })
+    assert.deepEqual(recebido, ['Marina Exemplo', 'MARINA EXEMPLO DOS SANTOS'])
+  } finally { await fechar(f.s) }
+})
+
+test('alertas: réu em cobrança/execução e titular só como autor', () => {
+  const judicial = processos => ({ judicial: { situacao: 'ok', dados: { completo: true, processos } } })
+  const reu = consolidar(judicial([
+    { numeroCnj: P1, polo: 'Réu', classe: 'EXECUÇÃO DE TÍTULO EXTRAJUDICIAL', identificadoPor: 'cpf' },
+    { numeroCnj: P2, polo: 'Réu', classe: 'Procedimento Comum Cível', identificadoPor: 'cpf' },
+    { numeroCnj: P3, polo: 'Autor', classe: 'Cobrança', identificadoPor: 'cpf' },
+  ]), 'Marina Exemplo').alertas
+  assert.match(reu.find(a => a.codigo === 'reu_em_cobranca').mensagem, /^1 processo/)
+  assert.ok(!reu.some(a => a.codigo === 'somente_autor'))
+  const autor = consolidar(judicial([{ numeroCnj: P1, polo: 'Autor', classe: 'PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL', identificadoPor: 'cpf' }]), 'Marina Exemplo').alertas
+  assert.ok(autor.some(a => a.codigo === 'somente_autor') && !autor.some(a => a.codigo === 'reu_em_cobranca'))
+})
+
+test('respostas fora do formato: 200 sem lista é falha cobrada (não "nada consta"); DJEN respeita o total e ignora item nulo', async () => {
+  const f = falso({
+    infosimples: {
+      'tribunal/tjrj/processo-eproc': () => [200, [{ outra_chave: [] }]],
+      'tribunal/trf2/processo-eproc': () => [612, []],
+      'tribunal/trt1/ceat': () => [200, [{ conseguiu_emitir_certidao_negativa: 'sim' }]],
+    },
+    djen: { TJRJ: () => ({ items: [null, publicacao(P2, 'TJRJ', [['MARINA EXEMPLO', 'P']])], count: 250 }), 'TRE-RJ': () => [] },
+  })
+  const url = await ouvir(f.s)
+  try {
+    const r = await processosRj.criar({ env: env(url) }).consultar({ cpf: '52998224725', nome: 'Marina Exemplo' })
+    const cob = Object.fromEntries(r.dados.cobertura.map(c => [`${c.tribunal}:${c.meio}`, c]))
+    assert.equal(cob['TJRJ:cpf'].erro, 'resposta_invalida')
+    assert.equal(cob['TRT1:certidao'].erro, 'resposta_invalida')
+    assert.equal(r.custoCentavos, 78, 'as três chamadas foram cobradas, inclusive as de formato inválido')
+    assert.equal(cob['TJRJ:nome'].completo, false, 'o total informado (250) não foi alcançado em 3 páginas')
+    assert.equal(r.dados.processos.length, 1)
   } finally { await fechar(f.s) }
 })

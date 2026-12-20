@@ -168,7 +168,7 @@ test('expurgo: análises vencem no prazo de retenção, autorizações depois do
   const aut = servico.registrarAutorizacao('ana', autorizacaoValida({ validaAte: hoje(10) }))
   const a = await servico.executarAnalise('ana', { autorizacaoId: aut.id, fontes: ['cadastro'], idOperacao: idOp() })
   avancarDias(31)
-  assert.deepEqual(servico.expurgar(), { analises: 1, autorizacoes: 0, auditoria: 0 })
+  assert.deepEqual(servico.expurgar(), { analises: 1, autorizacoes: 0, auditoria: 0, monitorados: 0, novidades: 0 })
   assert.throws(() => servico.obterAnalise('ana', a.id), /nao_encontrado|não encontrado/)
   avancarDias(40)
   assert.equal(servico.expurgar().autorizacoes, 1)

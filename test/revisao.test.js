@@ -1,0 +1,196 @@
+'use strict'
+// Casos achados na revisão de 20/12/2026: corridas com revogação e eliminação,
+// custo e resultado parcial em tempo esgotado, rotas e limites.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { ErroFonte } = require('../src/fornecedores/contrato')
+const { criarServidor } = require('../src/servidor')
+const { baixarDeUrlExterna } = require('../src/fornecedores/http')
+const { montar, autorizacaoValida, idOp, CHAVE_API, CPF } = require('./ajuda')
+
+function cnj(n, ano, j, tr, origem) {
+  const dv = String(98n - (BigInt(n + ano + j + tr + origem + '00') % 97n)).padStart(2, '0')
+  return `${n}-${dv}.${ano}.${j}.${tr}.${origem}`
+}
+const P1 = cnj('5001234', '2025', '8', '19', '0001')
+const espera = ms => new Promise(ok => setTimeout(ok, ms))
+
+// DataJud falso com portão: a consulta fica presa até liberar(), para simular
+// revogação ou eliminação enquanto a resposta não chega.
+function datajudComPortao() {
+  let liberar, registros = []
+  const dj = {
+    nome: 'datajud', chamadas: 0,
+    definir: r => { registros = r },
+    prender: () => new Promise(ok => { dj.portao = new Promise(l => { liberar = l }); ok() }),
+    liberar: () => liberar?.(),
+    async consultar(numero) {
+      dj.chamadas++
+      if (dj.portao) await dj.portao
+      return { numeroCnj: numero.formatado, tribunal: numero.tribunal, encontrado: registros.length > 0, registros }
+    },
+  }
+  return dj
+}
+const reg = (grau, ...movs) => ({ grau, classe: { nome: 'Procedimento Comum' }, orgaoJulgador: { nome: '1ª Vara' }, dataAjuizamento: '2025-01-10', atualizadoEm: null, totalMovimentos: movs.length, movimentos: movs.map(([data, nome, codigo = 1]) => ({ data, nome, codigo })) })
+
+test('tempo esgotado: o fornecedor tem uma folga para entregar o parcial e o custo já cobrado', async () => {
+  const lento = {
+    nome: 'lento',
+    consultar: ({ signal }) => new Promise(ok => signal.addEventListener('abort', () =>
+      ok({ dados: { completo: false, processos: [{ numeroCnj: P1, polo: 'Réu' }], cobertura: [{ tribunal: 'TRF2', meio: 'cpf', situacao: 'falha', erro: 'tempo_esgotado' }] }, custoCentavos: 52 }))),
+  }
+  const surdo = { nome: 'surdo', consultar: () => new Promise(() => {}) }
+  const invalido = { nome: 'invalido', consultar: async () => ({ dados: { errado: true }, custoCentavos: 50 }) }
+  const { servico, db } = montar({ fornecedores: { judicial: lento, financeiro: surdo, cadastro: invalido } })
+  const aut = servico.registrarAutorizacao('op1', autorizacaoValida())
+  const a = await servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['cadastro', 'financeiro', 'judicial'] })
+  assert.equal(a.fontes.judicial.situacao, 'ok', 'resultado parcial aproveitado depois do aviso')
+  assert.equal(a.fontes.judicial.custoCentavos, 52)
+  assert.equal(a.fontes.judicial.dados.processos.length, 1)
+  assert.equal(a.fontes.financeiro.erro, 'tempo_esgotado', 'quem ignora o aviso é dado por perdido depois da folga')
+  assert.equal(a.fontes.cadastro.erro, 'resposta_invalida')
+  assert.equal(a.fontes.cadastro.custoCentavos, 50, 'custo informado não se perde quando a resposta é recusada')
+  const custos = db.prepare("select fonte, custo_centavos c from chamadas_fornecedor order by fonte").all().map(l => `${l.fonte}:${l.c}`)
+  assert.deepEqual(custos, ['cadastro:50', 'financeiro:null', 'judicial:52'])
+})
+
+test('análise em curso: revogação ou eliminação durante a consulta descarta o resultado', async () => {
+  for (const acao of ['revogar', 'eliminar']) {
+    let soltar
+    const preso = { nome: 'preso', consultar: () => new Promise(ok => { soltar = () => ok({ dados: { completo: true, processos: [{ numeroCnj: P1, polo: 'Réu' }] } }) }) }
+    const { servico, db } = montar({ env: { TEMPO_LIMITE_MS: '5000' }, fornecedores: { judicial: preso } })
+    const aut = servico.registrarAutorizacao('op1', autorizacaoValida())
+    const execucao = servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+    await espera(20)
+    if (acao === 'revogar') servico.revogarAutorizacao('admin', aut.id, { eliminarAnalises: false })
+    else servico.eliminarTitular('admin', { cpf: CPF })
+    soltar()
+    await assert.rejects(execucao, e => e.codigo === 'analise_descartada' && e.status === 409)
+    assert.equal(db.prepare('select count(*) n from analises').get().n, 0, `${acao}: nada fica gravado`)
+    assert.equal(db.prepare("select count(*) n from auditoria where acao = 'analise.executada'").get().n, 0)
+    assert.equal(db.prepare("select count(*) n from auditoria where acao = 'analise.descartada'").get().n, 1)
+  }
+})
+
+test('monitoramento: revogação ou eliminação durante a verificação não grava nada nem derruba o ciclo', async () => {
+  for (const acao of ['revogar', 'eliminar']) {
+    const dj = datajudComPortao()
+    const { servico, db, avancarDias } = montar({ datajud: dj, fornecedores: {} })
+    const aut = servico.registrarAutorizacao('op1', autorizacaoValida())
+    servico.incluirMonitoramento('op1', aut.id, { numeros: [P1] })
+    dj.definir([reg('G1', ['2025-01-10T10:00:00.000Z', 'Distribuição'])])
+    await servico.verificarMonitoramento('sistema')
+    avancarDias(8)
+    dj.definir([reg('G1', ['2026-12-01T10:00:00.000Z', 'Sentença'], ['2025-01-10T10:00:00.000Z', 'Distribuição'])])
+    await dj.prender()
+    const ciclo = servico.verificarMonitoramento('sistema')
+    await espera(20)
+    if (acao === 'revogar') servico.revogarAutorizacao('admin', aut.id, { eliminarAnalises: false })
+    else servico.eliminarTitular('admin', { cpf: CPF })
+    dj.liberar()
+    const v = await ciclo
+    assert.equal(v.comNovidade, 0, acao)
+    assert.equal(v.verificados, 0, acao)
+    assert.equal(db.prepare('select count(*) n from monitoramento_eventos').get().n, 0, `${acao}: nenhuma novidade gravada depois`)
+  }
+})
+
+test('monitoramento: andamento retroativo ou de outro grau conta como novidade; reativação recomeça', async () => {
+  const dj = datajudComPortao()
+  const { servico, avancarDias } = montar({ datajud: dj, fornecedores: {} })
+  const aut = servico.registrarAutorizacao('op1', autorizacaoValida())
+  const [m] = servico.incluirMonitoramento('op1', aut.id, { numeros: [P1] }).incluidos
+  dj.definir([reg('G1', ['2026-12-10T10:00:00.000Z', 'Conclusão'])])
+  await servico.verificarMonitoramento('sistema')
+  // Aparece o 2º grau com acórdão datado de ANTES do último andamento conhecido.
+  dj.definir([reg('G1', ['2026-12-10T10:00:00.000Z', 'Conclusão']), reg('G2', ['2026-12-05T10:00:00.000Z', 'Acórdão'])])
+  avancarDias(8)
+  const v = await servico.verificarMonitoramento('sistema')
+  assert.equal(v.comNovidade, 1)
+  const d = servico.obterMonitorado('op1', m.id)
+  assert.deepEqual(d.novidades[0].movimentos.map(x => `${x.grau}:${x.nome}`), ['G2:Acórdão'])
+  assert.equal(d.totalMovimentos, 2)
+  assert.equal(d.estado.chaves, undefined, 'a lista interna de andamentos conhecidos não sai na resposta')
+
+  servico.encerrarMonitorado('op1', m.id)
+  const r = servico.incluirMonitoramento('op2', aut.id, { numeros: [P1] })
+  assert.equal(r.incluidos[0].id, m.id)
+  assert.equal(r.incluidos[0].criadoPor, 'op2', 'quem reativou fica registrado')
+  assert.equal(r.incluidos[0].verificadoEm, null)
+  const depois = servico.obterMonitorado('op1', m.id)
+  assert.equal(depois.estado, null)
+  assert.equal(depois.novidades.length, 0, 'reativado recomeça da linha de base')
+})
+
+test('expurgo encerra acompanhamento de autorização vencida mesmo sem o ciclo do DataJud; andamentos exigem autorização vigente', async () => {
+  const dj = datajudComPortao()
+  dj.definir([reg('G1', ['2025-01-10T10:00:00.000Z', 'Distribuição'])])
+  const judicial = { nome: 'j', consultar: async () => ({ dados: { completo: true, processos: [{ numeroCnj: P1, polo: 'Réu', identificadoPor: 'cpf' }] } }) }
+  const { servico, db, avancarDias } = montar({ datajud: dj, fornecedores: { judicial }, env: { RETENCAO_ANALISE_DIAS: '200' } })
+  const aut = servico.registrarAutorizacao('op1', autorizacaoValida())
+  const a = await servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  await servico.aguardarSegundoPlano()
+  servico.incluirMonitoramento('op1', aut.id, { numeros: [P1] })
+
+  avancarDias(100) // autorização (90 dias) venceu; análise (200 dias) ainda existe
+  const chamadas = dj.chamadas
+  assert.throws(() => servico.atualizarAndamentos('op1', a.id), e => e.codigo === 'autorizacao_nao_permite' && e.status === 403)
+  assert.equal(dj.chamadas, chamadas, 'nenhuma consulta nova sobre o titular')
+  servico.expurgar()
+  const linha = db.prepare('select situacao, motivo_encerramento m from monitorados').get()
+  assert.deepEqual({ ...linha }, { situacao: 'encerrado', m: 'autorizacao_vencida' })
+  avancarDias(201)
+  assert.equal(servico.expurgar().monitorados, 1)
+})
+
+test('entrada: tipo do termo não aceita chave herdada; filtros e limite diário de análises', async () => {
+  const { servico } = montar({ env: { MAX_ANALISES_POR_AUTORIZACAO_DIA: '2' } })
+  for (const tipo of ['constructor', 'toString', 'valueOf', '__proto__']) {
+    assert.throws(() => servico.registrarAutorizacao('op1', autorizacaoValida({ termo: { tipo, base64: Buffer.from('<html>').toString('base64') } })), e => e.codigo === 'termo_invalido', tipo)
+  }
+  assert.throws(() => servico.listarAnalises('op1', { autorizacaoId: '529.982.247-25 Marina' }), e => e.status === 400)
+  assert.throws(() => servico.listarAnalises('op1', { revisao: 'x' }), e => e.status === 400)
+  assert.throws(() => servico.listarMonitoramento('op1', { autorizacaoId: 'Marina Exemplo' }), e => e.status === 400)
+
+  const aut = servico.registrarAutorizacao('op1', autorizacaoValida())
+  const pedir = () => servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['cadastro'] })
+  await pedir(); await pedir()
+  await assert.rejects(pedir(), e => e.codigo === 'limite_de_analises' && e.status === 429)
+  // Revisor igual ao executor, mesmo trocando a caixa do nome.
+  const a = servico.listarAnalises('op1', { autorizacaoId: aut.id })[0]
+  assert.throws(() => servico.revisarAnalise('OP1', a.id, { decisao: 'conferida', nota: 'ok' }), e => e.codigo === 'revisor_igual_executor')
+})
+
+test('HTTP: rota literal antes da parametrizada, POST sem corpo, número com pontos, operador reservado, log sem número', async () => {
+  const dj = datajudComPortao()
+  const { servico, config } = montar({ datajud: dj, fornecedores: {} })
+  const linhas = []
+  const s = criarServidor({ servico, config, log: { info: l => linhas.push(l) } })
+  await new Promise(ok => s.listen(0, '127.0.0.1', ok))
+  const base = `http://127.0.0.1:${s.address().port}`
+  const h = { authorization: `Bearer ${CHAVE_API}`, 'x-operador': 'op1' }
+  try {
+    let r = await fetch(`${base}/v1/monitoramento/verificacao`, { headers: h })
+    assert.equal(r.status, 405)
+    assert.equal(r.headers.get('allow'), 'POST')
+    r = await fetch(`${base}/v1/monitoramento/verificacao`, { method: 'POST', headers: h })
+    assert.equal(r.status, 200, 'POST sem corpo e sem Content-Type')
+    r = await fetch(`${base}/v1/manutencao/expurgo`, { method: 'POST', headers: h })
+    assert.equal(r.status, 200)
+    r = await fetch(`${base}/v1/analises`, { method: 'POST', headers: { ...h, 'content-type': 'text/plain' }, body: '{}' })
+    assert.equal(r.status, 415, 'com corpo, o tipo continua obrigatório')
+    r = await fetch(`${base}/v1/processos/${P1}`, { headers: h })
+    assert.equal(r.status, 200, 'aceita o número com pontos, como a própria API devolve')
+    r = await fetch(`${base}/v1/fontes`, { headers: { ...h, 'x-operador': 'Sistema' } })
+    assert.equal(r.status, 400, '"sistema" é reservado às rotinas automáticas')
+    await espera(20)
+    assert.ok(linhas.some(l => l.includes('/v1/processos/…')) && !linhas.some(l => l.includes(P1)), 'log sem o número do processo')
+  } finally { await new Promise(ok => s.close(ok)) }
+})
+
+test('comprovante: link vindo da resposta não alcança a própria máquina nem rede interna', async () => {
+  for (const url of ['http://exemplo.com/a.pdf', 'https://127.0.0.1/a.pdf', 'https://localhost/a.pdf', 'https://10.0.0.5/a', 'https://192.168.1.1/a', 'https://[::1]/a', 'https://servico.internal/a', 'file:///etc/passwd']) {
+    await assert.rejects(baixarDeUrlExterna(url, {}, 1000), e => e instanceof ErroFonte && e.codigo === 'documento_invalido', url)
+  }
+})

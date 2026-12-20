@@ -16,18 +16,18 @@ function cnj(n, ano, j, tr, origem) {
   const dv = String(98n - (BigInt(n + ano + j + tr + origem + '00') % 97n)).padStart(2, '0')
   return `${n}-${dv}.${ano}.${j}.${tr}.${origem}`
 }
-const TJRJ = '0007308-94.2025.8.19.0038' // número real, do exemplo da consulta
-const TJRJ_DIGITOS = '00073089420258190038'
+const TJRJ = '0001234-38.2025.8.19.0001' // número fictício com dígito verificador válido
+const TJRJ_DIGITOS = '00012343820258190001'
 
 function fonteTjrj(extra = {}) {
   return {
     id: 'TJRJ_G1_' + TJRJ_DIGITOS, tribunal: 'TJRJ', grau: 'G1', numeroProcesso: TJRJ_DIGITOS,
     dataAjuizamento: '20250620021843', nivelSigilo: 0,
-    orgaoJulgador: { codigo: 63691, nome: 'NOVA IGUACU J VIO DOM FAM', codigoMunicipioIBGE: 3303500 },
-    classe: { codigo: 1268, nome: 'Medidas Protetivas de urgência (Lei Maria da Penha) Criminal' },
+    orgaoJulgador: { codigo: 12345, nome: 'CAPITAL 1 VARA CIVEL', codigoMunicipioIBGE: 3304557 },
+    classe: { codigo: 7, nome: 'Procedimento Comum Cível' },
     sistema: { codigo: -1, nome: 'Inválido' }, formato: { codigo: 1, nome: 'Eletrônico' },
     dataHoraUltimaAtualizacao: '2026-11-10T18:41:58.065000Z',
-    assuntos: [[{ codigo: 10949, nome: 'Violência Doméstica Contra a Mulher' }]],
+    assuntos: [[{ codigo: 10433, nome: 'Indenização por Dano Moral' }]],
     movimentos: [
       { codigo: 26, nome: 'Distribuição', dataHora: '2025-06-20T02:18:43.000Z', complementosTabelados: [{ codigo: 2, descricao: 'tipo_de_distribuicao_redistribuicao', valor: 2, nome: 'sorteio' }] },
       { codigo: 11010, nome: 'Mero expediente', dataHora: '2025-07-01T10:00:00.000Z' },
@@ -49,7 +49,7 @@ function datajudFalso({ status = 200, atraso = 0 } = {}) {
         if (status !== 200) return res.end('{}')
         const numero = JSON.parse(corpo).query.match.numeroProcesso
         const hits = numero === TJRJ_DIGITOS
-          ? [fonteTjrj(), fonteTjrj({ grau: 'G2', movimentos: [] }), fonteTjrj({ numeroProcesso: '00073089420258190039' })]
+          ? [fonteTjrj(), fonteTjrj({ grau: 'G2', movimentos: [] }), fonteTjrj({ numeroProcesso: '00012343820258190002' })]
           : []
         res.end(JSON.stringify({ took: 5, hits: { total: { value: hits.length }, hits: hits.map(h => ({ _index: 'api_publica_tjrj', _source: h })) } }))
       }, atraso)
@@ -73,7 +73,7 @@ test('número CNJ: dígito verificador, formatação e tribunal pelo próprio n�
   assert.equal(analisarNumeroCnj(cnj('0000001', '2024', '5', '00', '0000')).indice, 'tst')
   assert.equal(analisarNumeroCnj(cnj('0000001', '2024', '9', '13', '0001')).indice, 'tjmmg')
 
-  assert.match(analisarNumeroCnj('0007308-95.2025.8.19.0038').erro, /verificador/)
+  assert.match(analisarNumeroCnj('0001234-39.2025.8.19.0001').erro, /verificador/)
   assert.match(analisarNumeroCnj('123').erro, /20 dígitos/)
   assert.match(analisarNumeroCnj(undefined).erro, /20 dígitos/)
   assert.match(analisarNumeroCnj(cnj('0000001', '2024', '1', '00', '0000')).erro, /não cobre/, 'STF fica de fora')
@@ -104,8 +104,8 @@ test('DataJud: consulta, conversão e filtro do número exato', async () => {
     assert.equal(g1.grau, 'G1')
     assert.equal(g1.dataAjuizamento, '2025-06-20')
     assert.equal(g1.sistema, null, '"Inválido" vira null')
-    assert.deepEqual(g1.assuntos, [{ codigo: 10949, nome: 'Violência Doméstica Contra a Mulher' }])
-    assert.deepEqual(g1.orgaoJulgador, { codigo: 63691, nome: 'NOVA IGUACU J VIO DOM FAM', municipioIbge: 3303500 })
+    assert.deepEqual(g1.assuntos, [{ codigo: 10433, nome: 'Indenização por Dano Moral' }])
+    assert.deepEqual(g1.orgaoJulgador, { codigo: 12345, nome: 'CAPITAL 1 VARA CIVEL', municipioIbge: 3304557 })
     assert.equal(g1.totalMovimentos, 2)
     assert.equal(g1.movimentos[0].nome, 'Mero expediente', 'mais recente primeiro')
     assert.deepEqual(g1.movimentos[1].complementos, ['sorteio'])
@@ -128,14 +128,15 @@ test('serviço: rota, auditoria, métricas e erros (número inválido, chave tro
     assert.equal(r.status, 200)
     assert.equal((await r.json()).registros.length, 2)
 
-    const ruim = await chamar('/v1/processos/00073089520258190038')
+    const ruim = await chamar('/v1/processos/00012343920258190001')
     assert.equal(ruim.status, 400)
     assert.equal((await ruim.json()).erro.codigo, 'numero_cnj_invalido')
     assert.equal(f.recebidas.length, 1, 'número inválido não chega ao DataJud')
 
     const auditoria = servico.listarAuditoria('ana@sistema').filter(e => e.acao === 'processo.consultado')
     assert.equal(auditoria.length, 1)
-    assert.deepEqual({ alvo: auditoria[0].alvo, detalhe: auditoria[0].detalhe }, { alvo: TJRJ, detalhe: { tribunal: 'TJRJ', encontrado: true } })
+    assert.ok(!JSON.stringify(auditoria).includes(TJRJ) && !JSON.stringify(auditoria).includes(TJRJ_DIGITOS), 'número do processo não fica em claro na auditoria')
+    assert.deepEqual({ alvo: /^[0-9a-f]{64}$/.test(auditoria[0].alvo) ? 'hmac' : auditoria[0].alvo, detalhe: auditoria[0].detalhe }, { alvo: 'hmac', detalhe: { tribunal: 'TJRJ', encontrado: true } })
     const m = servico.metricas('ana@sistema').chamadasFornecedor.find(c => c.fonte === 'processo')
     assert.deepEqual({ fornecedor: m.fornecedor, situacao: m.situacao, quantidade: m.quantidade }, { fornecedor: 'datajud', situacao: 'ok', quantidade: 1 })
   } finally { await fechar(servidor); await fechar(f.s) }

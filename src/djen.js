@@ -14,7 +14,7 @@
 // do trabalho (TRT*, TST) são recusados aqui, qualquer que seja a configuração.
 const { exigirUrlSegura, requisitar, lerJson } = require('./fornecedores/http')
 const { ErroFonte } = require('./fornecedores/contrato')
-const { normalizarNome } = require('./cpf')
+const { chaveNome } = require('./cpf')
 
 const POLOS = { A: 'Autor', P: 'Réu' }
 const TRABALHISTA = /^(TRT\d+|TST)$/
@@ -34,14 +34,15 @@ function criarDjen(env = {}) {
   if (!Number.isInteger(maxPaginas) || maxPaginas < 1 || maxPaginas > 10) throw new Error('DJEN_MAX_PAGINAS deve ser inteiro entre 1 e 10')
 
   // Devolve { completo, processos } só com as publicações em que um
-  // destinatário tem exatamente o nome procurado (acentos e caixa ignorados).
+  // destinatário tem o nome procurado (acentos, caixa e partículas ignorados).
   // A busca do DJEN é aproximada: os demais nomes são descartados em memória.
-  async function buscarPorNome(nome, tribunal, { signal } = {}) {
+  // aceitos: outras grafias do mesmo titular (ex.: nome do termo e da Receita).
+  async function buscarPorNome(nome, tribunal, { signal, aceitos = [] } = {}) {
     exigirTribunaisPermitidos([tribunal])
-    const alvo = normalizarNome(nome)
-    if (alvo.split(' ').length < 2) throw new ErroFonte('nome_insuficiente')
+    if (chaveNome(nome).split(' ').length < 2) throw new ErroFonte('nome_insuficiente')
+    const alvos = new Set([nome, ...aceitos].map(chaveNome).filter(c => c.split(' ').length >= 2))
     const processos = new Map()
-    let pagina = 1, completo = false
+    let pagina = 1, completo = false, lidos = 0
     while (pagina <= maxPaginas) {
       const url = new URL('/api/v1/comunicacao', base)
       url.searchParams.set('nomeParte', nome)
@@ -51,10 +52,11 @@ function criarDjen(env = {}) {
       const j = await lerJson(await requisitar(url, { cabecalhos: { 'user-agent': 'credores-api/1.0' }, signal }))
       if (!Array.isArray(j?.items)) throw new ErroFonte('resposta_invalida')
       for (const item of j.items) {
+        if (!item || typeof item !== 'object') continue
         const numero = texto(item.numeroprocessocommascara, 30)
         if (!numero) continue
         const destinatarios = Array.isArray(item.destinatarios) ? item.destinatarios : []
-        const meu = destinatarios.find(d => normalizarNome(d?.nome) === alvo)
+        const meu = destinatarios.find(d => alvos.has(chaveNome(d?.nome)))
         if (!meu) continue
         const anterior = processos.get(numero)
         const data = texto(item.data_disponibilizacao, 10)
@@ -70,7 +72,11 @@ function criarDjen(env = {}) {
           ...(data ? { ultimaPublicacao: data } : {}),
         })
       }
-      if (j.items.length < 100) { completo = true; break }
+      // Fim da lista: página vazia ou, quando a API informa o total, total alcançado
+      // (o total é limitado a 10.000 pela API: nesse teto a lista nunca conta como completa).
+      const total = Number.isInteger(j.count) ? j.count : null
+      lidos += j.items.length
+      if (!j.items.length || (total !== null ? lidos >= total && total < 10000 : j.items.length < 100)) { completo = true; break }
       pagina++
     }
     return { completo, processos: [...processos.values()] }

@@ -1,5 +1,8 @@
 'use strict'
-const { normalizarNome } = require('./cpf')
+const { normalizarNome, chaveNome } = require('./cpf')
+
+// Classes em que ser réu indica cobrança de dívida contra o titular.
+const COBRANCA = /EXECU|COBRAN|MONITORIA|BUSCA E APREENS|DESPEJO|CUMPRIMENTO DE SENTEN|FALENCIA|INSOLVENCIA/
 
 const POLOS = { AUTOR: 'autor', ATIVO: 'autor', REQUERENTE: 'autor', EXEQUENTE: 'autor', REU: 'reu', PASSIVO: 'reu', REQUERIDO: 'reu', EXECUTADO: 'reu' }
 const poloDe = p => normalizarNome(p).split(' ').map(palavra => POLOS[palavra]).find(Boolean) || 'outros'
@@ -58,7 +61,7 @@ function consolidar(fontes, nomeAutorizado) {
       const chave = `${p.numeroCnj}|${normalizarNome(p.polo)}`
       if (vistos.has(chave)) continue
       vistos.add(chave)
-      const revisarIdentidade = (Boolean(p.parteNome) && normalizarNome(p.parteNome) !== nomeReferencia) ||
+      const revisarIdentidade = (Boolean(p.parteNome) && ![nomeReferencia, nomeAutorizado].map(chaveNome).includes(chaveNome(p.parteNome))) ||
         (p.identificadoPor !== undefined && p.identificadoPor !== 'cpf')
       if (revisarIdentidade) possiveisHomonimos++
       grupos[poloDe(p.polo)].push({ ...p, revisarIdentidade })
@@ -72,6 +75,9 @@ function consolidar(fontes, nomeAutorizado) {
     }
     if (!fontes.judicial.dados.completo) alerta('judicial', 'cobertura_parcial', 'Nem todas as consultas ou páginas de resultados foram obtidas: a lista pode estar incompleta.')
     if (possiveisHomonimos) alerta('judicial', 'possivel_homonimo', `${possiveisHomonimos} processo(s) com nome de parte diferente: possível homônimo, conferir.`)
+    const cobrancas = grupos.reu.filter(p => COBRANCA.test(normalizarNome(p.classe)))
+    if (cobrancas.length) alerta('judicial', 'reu_em_cobranca', `${cobrancas.length} processo(s) em que o titular é réu em cobrança, execução ou despejo: conferir valor e situação.`)
+    if (grupos.autor.length && !grupos.reu.length && !grupos.outros.length) alerta('judicial', 'somente_autor', 'Em todos os processos encontrados o titular é autor (foi quem entrou com a ação).')
     if (vistos.size) alerta('judicial', 'processo_nao_e_condenacao', 'Participação em processo não comprova condenação nem dívida.')
   }
 

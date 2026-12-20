@@ -102,6 +102,43 @@ function converterRegistro(s) {
   }
 }
 
+// Situação estimada pelos andamentos (tabela de movimentos do CNJ):
+// 22 = Baixa Definitiva, 246 = Arquivamento Definitivo; 893 = Desarquivamento,
+// 849 = Reativação. Vale o mais recente desses no grau de origem (G1 ou
+// juizado): no 2º grau, "baixa" é só a devolução do processo à origem.
+// É uma estimativa para orientar a leitura, não certidão.
+const ENCERRA = new Set([22, 246]), REABRE = new Set([893, 849])
+function situacaoEstimada(registros) {
+  if (!registros.length) return 'nao_encontrado'
+  const origem = registros.filter(r => ['G1', 'JE'].includes(r.grau))
+  if (!origem.length) return 'indefinida'
+  const encerrado = r => {
+    const marco = r.movimentos.find(m => ENCERRA.has(m.codigo) || REABRE.has(m.codigo)) // já vêm do mais novo para o mais antigo
+    return Boolean(marco) && ENCERRA.has(marco.codigo)
+  }
+  return origem.every(encerrado) ? 'encerrado' : 'ativo'
+}
+
+// Resumo de um processo para a análise: situação, datas e último andamento.
+function resumirProcesso(resultado) {
+  const registros = resultado.registros
+  const ultimo = registros.flatMap(r => r.movimentos.slice(0, 1).map(m => ({ ...m, grau: r.grau })))
+    .sort((a, b) => (b.data || '').localeCompare(a.data || ''))[0]
+  const principal = registros.find(r => ['G1', 'JE'].includes(r.grau)) || registros[0]
+  return {
+    situacao: situacaoEstimada(registros),
+    ...(principal ? {
+      classe: principal.classe?.nome ?? null,
+      orgaoJulgador: principal.orgaoJulgador?.nome ?? null,
+      sistema: principal.sistema,
+      ajuizadoEm: registros.map(r => r.dataAjuizamento).filter(Boolean).sort()[0] ?? null,
+      graus: registros.map(r => r.grau).filter(Boolean),
+      totalMovimentos: registros.reduce((a, r) => a + r.totalMovimentos, 0),
+    } : {}),
+    ...(ultimo ? { ultimoMovimento: { data: ultimo.data, nome: ultimo.nome, grau: ultimo.grau } } : {}),
+  }
+}
+
 function criarDatajud(env = {}) {
   if ((env.DATAJUD || 'desativado') !== 'ativado') return null
   const base = exigirUrlSegura(env.DATAJUD_URL || 'https://api-publica.datajud.cnj.jus.br', 'DATAJUD_URL')
@@ -129,4 +166,4 @@ function criarDatajud(env = {}) {
   }
 }
 
-module.exports = { criarDatajud, analisarNumeroCnj, indiceTribunal, CHAVE_PUBLICA }
+module.exports = { criarDatajud, analisarNumeroCnj, indiceTribunal, situacaoEstimada, resumirProcesso, CHAVE_PUBLICA }

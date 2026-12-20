@@ -2,7 +2,7 @@
 // Base comum das APIs da Infosimples (https://api.infosimples.com/api/v2/consultas/<serviço>).
 // A resposta HTTP é sempre 200; o resultado vem em "code" no corpo:
 // 200 sucesso; 600–622 falhas (algumas cobradas, ver header.billable).
-const { exigirUrlSegura, requisitar, lerJson, requisitarBinario } = require('./http')
+const { exigirUrlSegura, requisitar, lerJson, baixarDeUrlExterna } = require('./http')
 const { ErroFonte } = require('./contrato')
 
 const ERROS = {
@@ -64,8 +64,8 @@ function criarCliente(env) {
     const url = (Array.isArray(j?.data) && j.data[0]?.site_receipt) || (Array.isArray(j?.site_receipts) && j.site_receipts[0])
     if (typeof url !== 'string') return []
     try {
-      exigirUrlSegura(url, 'site_receipt')
-      const doc = await requisitarBinario(url, { signal, seguirRedirecionamento: true }, limiteDocumento)
+      // O link vem da resposta: nunca pode apontar para a própria máquina ou rede interna.
+      const doc = await baixarDeUrlExterna(url, { signal, permitirLocal: ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname) }, limiteDocumento)
       const tipo = doc.tipo === 'application/pdf' ? 'application/pdf' : doc.tipo === 'text/html' ? 'text/html' : null
       return tipo ? [{ tipo, nome: `${nomeBase}.${tipo === 'application/pdf' ? 'pdf' : 'html'}`, conteudo: doc.conteudo }] : []
     } catch { return [] }

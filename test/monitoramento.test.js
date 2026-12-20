@@ -55,6 +55,9 @@ async function preparar(extra = {}) {
   const ctx = montar({ datajud: dj, fornecedores: { judicial: judicialFixo }, ...extra })
   const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
   const analise = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  // A análise dispara a busca de andamentos em segundo plano: esperar e zerar o contador.
+  await ctx.servico.aguardarSegundoPlano()
+  dj.chamadas.length = 0
   return { ...ctx, dj, aut, analise }
 }
 
@@ -179,4 +182,57 @@ test('monitoramento: rotas HTTP e DataJud desligado', async () => {
   const { servico: semDj, aut: a2 } = await preparar({ datajud: null })
   assert.throws(() => semDj.incluirMonitoramento('op1', a2.id, { numeros: [POR_CPF] }), e => e.codigo === 'datajud_desativado')
   await assert.rejects(semDj.verificarMonitoramento('sistema'), e => e.codigo === 'datajud_desativado')
+})
+
+test('andamentos: análise sai na hora e é completada em segundo plano com a situação de cada processo', async () => {
+  const dj = datajudFalso()
+  dj.movimentos.set(POR_CPF, [mov('2025-01-10T10:00:00.000Z', 'Distribuição'), { data: '2026-04-08T10:00:00.000Z', codigo: 246, nome: 'Definitivo' }])
+  dj.movimentos.set(POR_NOME, [mov('2025-02-01T10:00:00.000Z', 'Distribuição'), { data: '2025-03-01T10:00:00.000Z', codigo: 22, nome: 'Baixa Definitiva' }, { data: '2026-01-05T10:00:00.000Z', codigo: 893, nome: 'Desarquivamento' }])
+  const ctx = montar({ datajud: dj, fornecedores: { judicial: judicialFixo } })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const a = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  assert.equal(a.andamentos.situacao, 'pendente', 'a resposta não espera o DataJud')
+  assert.equal(a.andamentos.total, 2)
+
+  await ctx.servico.aguardarSegundoPlano()
+  const b = ctx.servico.obterAnalise('op1', a.id)
+  assert.equal(b.andamentos.situacao, 'concluido')
+  assert.deepEqual(b.andamentos.resumo, { ativos: 1, encerrados: 1, indefinidos: 0, falhas: 0, naoConsultados: 0 })
+  assert.equal(b.andamentos.processos[POR_CPF].situacao, 'encerrado')
+  assert.equal(b.andamentos.processos[POR_CPF].ultimoMovimento.nome, 'Definitivo')
+  assert.equal(b.andamentos.processos[POR_CPF].ajuizadoEm, '2025-01-10')
+  assert.equal(b.andamentos.processos[POR_NOME].situacao, 'ativo', 'desarquivado depois da baixa volta a ativo')
+  assert.equal(b.resumo.judicial.quantidade, 2, 'o resto da análise fica intacto')
+
+  // Limite do DataJud: fica parcial e pode ser repetido.
+  dj.falharCom('limite_fornecedor')
+  ctx.servico.atualizarAndamentos('op1', a.id)
+  await ctx.servico.aguardarSegundoPlano()
+  const c = ctx.servico.obterAnalise('op1', a.id)
+  assert.equal(c.andamentos.situacao, 'parcial')
+  assert.equal(c.andamentos.resumo.naoConsultados, 1, 'parou no primeiro 429')
+
+  // Análise eliminada durante a busca: nada é regravado.
+  dj.falharCom(null)
+  ctx.servico.atualizarAndamentos('op1', a.id)
+  ctx.servico.eliminarTitular('admin', { cpf: CPF })
+  await ctx.servico.aguardarSegundoPlano()
+  assert.equal(ctx.db.prepare('select count(*) n from analises').get().n, 0)
+
+  // Desligado por configuração ou sem DataJud: a análise não ganha o bloco.
+  const semDj = montar({ datajud: null, fornecedores: { judicial: judicialFixo } })
+  const aut2 = semDj.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const d = await semDj.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut2.id, fontes: ['judicial'] })
+  assert.equal(d.andamentos, undefined)
+  assert.throws(() => semDj.servico.atualizarAndamentos('op1', d.id), e => e.codigo === 'datajud_desativado')
+})
+
+test('situação estimada: baixa no 2º grau não encerra; sem grau de origem fica indefinida', () => {
+  const { situacaoEstimada } = require('../src/datajud')
+  const reg = (grau, ...codigos) => ({ grau, movimentos: codigos.map(c => ({ codigo: c })) })
+  assert.equal(situacaoEstimada([]), 'nao_encontrado')
+  assert.equal(situacaoEstimada([reg('G1', 11010), reg('G2', 22)]), 'ativo')
+  assert.equal(situacaoEstimada([reg('G1', 22, 11010), reg('G2', 22)]), 'encerrado')
+  assert.equal(situacaoEstimada([reg('G2', 22)]), 'indefinida')
+  assert.equal(situacaoEstimada([reg('JE', 893, 246)]), 'ativo')
 })

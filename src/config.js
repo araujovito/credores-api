@@ -64,7 +64,10 @@ function carregarConfig(env = process.env) {
     chavesApi: chavesApi(env),
     tempoLimiteMs: inteiro(env, 'TEMPO_LIMITE_MS', 15000, 100, 120000),
     // Fontes lentas (ex.: emissão de certidão) podem ter limite próprio.
-    tempoLimitePorFonte: Object.fromEntries(FONTES.map(f => [f, inteiro(env, `TEMPO_LIMITE_MS_${f.toUpperCase()}`, inteiro(env, 'TEMPO_LIMITE_MS', 15000, 100, 120000), 100, 600000)])),
+    // Módulos que passam pela Infosimples levam de 15 a 40 s: sem limite
+    // próprio definido, o padrão deles é 90 s (com 15 s toda consulta estouraria, já cobrada).
+    tempoLimitePorFonte: Object.fromEntries(FONTES.map(f => [f, inteiro(env, `TEMPO_LIMITE_MS_${f.toUpperCase()}`,
+      /^(infosimples|processos-rj)/.test(env[`FONTE_${f.toUpperCase()}`] || '') ? 90000 : inteiro(env, 'TEMPO_LIMITE_MS', 15000, 100, 120000), 100, 600000)])),
     // DataJud responde em 15 a 50 s: limite próprio, folgado.
     tempoLimiteDatajudMs: inteiro(env, 'TEMPO_LIMITE_MS_DATAJUD', 90000, 100, 600000),
     // Monitoramento (DataJud): cada processo é verificado de novo depois de
@@ -75,6 +78,10 @@ function carregarConfig(env = process.env) {
       lote: inteiro(env, 'MONITORAMENTO_LOTE', 20, 1, 500),
       maxPorAutorizacao: inteiro(env, 'MONITORAMENTO_MAX_POR_AUTORIZACAO', 100, 1, 1000),
     },
+    // Depois da análise, o DataJud completa até este número de processos com
+    // situação e último andamento, em segundo plano (0 desliga).
+    andamentosMaxPorAnalise: inteiro(env, 'ANDAMENTOS_MAX_POR_ANALISE', 10, 0, 50),
+    maxAnalisesPorAutorizacaoDia: inteiro(env, 'MAX_ANALISES_POR_AUTORIZACAO_DIA', 10, 1, 1000),
     retencaoAnaliseDias: inteiro(env, 'RETENCAO_ANALISE_DIAS', 30, 1, 3650),
     retencaoAutorizacaoDias: inteiro(env, 'RETENCAO_AUTORIZACAO_DIAS', 1825, 0, 7300),
     retencaoAuditoriaDias: inteiro(env, 'RETENCAO_AUDITORIA_DIAS', 1825, 30, 7300),
