@@ -79,7 +79,7 @@ function lerCorpo(req, limite) {
 function criarServidor({ servico, config, log = console }) {
   const limiteAutorizacao = Math.ceil(config.limiteDocumentoBytes * 4 / 3) + LIMITE_JSON
 
-  return http.createServer(async (req, res) => {
+  const tratar = async (req, res) => {
     const inicio = Date.now()
     const idRequisicao = crypto.randomUUID()
     res.setHeader('cache-control', 'no-store')
@@ -154,6 +154,14 @@ function criarServidor({ servico, config, log = console }) {
       if (!res.headersSent) responderJson(res, 500, { erro: { codigo: 'erro_interno', mensagem: `Erro interno. Referência: ${idRequisicao}` } })
       else res.destroy()
     }
+  }
+  // Rede de segurança: nada que escape do tratamento acima pode virar rejeição
+  // sem dono (o Node encerraria o processo, e uma requisição sem chave bastaria).
+  return http.createServer((req, res) => {
+    tratar(req, res).catch(e => {
+      log.error?.(`${new Date().toISOString()} erro fora do tratamento ${e?.name}`)
+      try { if (!res.headersSent) responderJson(res, 500, { erro: { codigo: 'erro_interno', mensagem: 'Erro interno.' } }); else res.destroy() } catch { /* conexão já fechada */ }
+    })
   })
 }
 
