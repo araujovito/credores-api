@@ -56,7 +56,8 @@ const VALIDADORES = {
     (d[k].situacao === 'falha' && texto(d[k].erro)) ||
     (d[k].situacao === 'ok' && typeof d[k].consta === 'boolean'))) &&
     (d.pgfn.totalCentavos === undefined || d.pgfn.totalCentavos === null || Number.isSafeInteger(d.pgfn.totalCentavos)) &&
-    (d.trabalhista.situacao !== 'ok' || (Number.isInteger(d.trabalhista.totalProcessos) && Array.isArray(d.trabalhista.processos))),
+    (d.trabalhista.situacao !== 'ok' || (Number.isInteger(d.trabalhista.totalProcessos) && Array.isArray(d.trabalhista.processos))) &&
+    opcional(d.estadualRj, e => (e.situacao === 'falha' && texto(e.erro)) || (e.situacao === 'ok' && typeof e.consta === 'boolean')),
 }
 
 function validarResposta(fonte, resposta, limiteDocumentoBytes) {

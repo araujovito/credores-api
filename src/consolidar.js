@@ -80,7 +80,9 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
     for (const c of cobertura || []) {
       const como = { cpf: 'pelo CPF', nome: 'pelo nome', certidao: 'da certidão' }[c.meio]
       if (c.situacao === 'falha') alerta('judicial', 'tribunal_nao_consultado', `A consulta ${como} no ${c.tribunal} falhou (${c.erro}): processos desse tribunal podem estar faltando.`)
-      if (c.certidao?.consta) {
+      if (c.tribunal === 'CNIA') {
+        if (c.certidao?.consta) alerta('judicial', 'improbidade', `Consta registro no cadastro de condenações por improbidade e inelegibilidade do CNJ${c.quantidade ? ` (${c.quantidade})` : ''}: ler a certidão.`)
+      } else if (c.certidao?.consta) {
         const listaPeloNome = (cobertura || []).some(o => o.tribunal === c.tribunal && o.meio === 'nome' && o.situacao === 'ok')
         alerta('judicial', 'acao_trabalhista', `A certidão do ${c.tribunal} é positiva: consta ação trabalhista. ${listaPeloNome ? 'A lista abaixo veio da busca pelo nome e pode não estar completa' : 'A lista não é obtida pelo CPF'}; ler a certidão e conferir com o titular.`)
       }
@@ -101,14 +103,15 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
   if (cadastro?.anoObito) alerta('cadastro', 'titular_falecido', `A Receita registra óbito em ${cadastro.anoObito}.`)
 
   if (fontes.dividas?.situacao === 'ok') {
-    const { pgfn, trabalhista } = fontes.dividas.dados
-    resumo.dividas = { pgfn, trabalhista }
-    for (const [parte, nomeParte] of [[pgfn, 'PGFN'], [trabalhista, 'CNDT']]) {
+    const { pgfn, trabalhista, estadualRj } = fontes.dividas.dados
+    resumo.dividas = { pgfn, trabalhista, ...(estadualRj ? { estadualRj } : {}) }
+    for (const [parte, nomeParte] of [[pgfn, 'PGFN'], [trabalhista, 'CNDT'], ...(estadualRj ? [[estadualRj, 'A dívida ativa do Estado do RJ']] : [])]) {
       if (parte.situacao === 'falha') alerta('dividas', 'consulta_parcial', `${nomeParte} não respondeu (${parte.erro}): resultado de dívidas incompleto.`)
     }
     if (pgfn.consta) alerta('dividas', 'divida_ativa_uniao', pgfn.totalCentavos === null
       ? 'Inscrito em dívida ativa da União/FGTS; valor não pôde ser lido, conferir na fonte.'
       : `Inscrito em dívida ativa da União/FGTS: total de R$ ${(pgfn.totalCentavos / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}.`)
+    if (estadualRj?.consta) alerta('dividas', 'divida_ativa_estadual', `Consta na dívida ativa do Estado do RJ (${estadualRj.registros} registro(s))${Number.isSafeInteger(estadualRj.totalCentavos) ? `: R$ ${(estadualRj.totalCentavos / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : ''}. Conferir no comprovante.`)
     if (trabalhista.consta) alerta('dividas', 'debito_trabalhista', `Consta no Banco Nacional de Devedores Trabalhistas (${trabalhista.totalProcessos} processo(s)).`)
   }
 

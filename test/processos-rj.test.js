@@ -301,3 +301,19 @@ test('publicações do processo: lê as páginas seguintes e avisa quando não l
     assert.equal(curto.totalParcial, true)
   } finally { await fechar(s) }
 })
+
+test('RJ: cadastro de improbidade do CNJ (CNIA) entra como certidão quando configurado', async () => {
+  let registros = 0
+  const f = falso({ infosimples: { 'cnj/improbidade': () => [200, [{ certidao_negativa: registros === 0, certidao_positiva: registros > 0, registros, registros_lista: Array.from({ length: registros }, () => ({})) }]] } })
+  const url = await ouvir(f.s)
+  try {
+    const a = processosRj.criar({ env: { ...env(url), PROCESSOS_RJ_CPF: 'TJRJ,CNIA', PROCESSOS_RJ_DJEN: '' } })
+    let r = validarResposta('judicial', await a.consultar({ cpf: '52998224725', nome: 'Marina Exemplo' }), 1e6)
+    assert.deepEqual(r.dados.cobertura.find(c => c.tribunal === 'CNIA'), { tribunal: 'CNIA', meio: 'certidao', situacao: 'ok', certidao: { consta: false }, quantidade: 0 })
+    assert.ok(!consolidar({ judicial: { situacao: 'ok', dados: r.dados } }, 'Marina Exemplo').alertas.some(x => ['improbidade', 'acao_trabalhista'].includes(x.codigo)))
+    registros = 2
+    r = validarResposta('judicial', await a.consultar({ cpf: '52998224725', nome: 'Marina Exemplo' }), 1e6)
+    const codigos = consolidar({ judicial: { situacao: 'ok', dados: r.dados } }, 'Marina Exemplo').alertas.map(x => x.codigo)
+    assert.ok(codigos.includes('improbidade') && !codigos.includes('acao_trabalhista'))
+  } finally { await fechar(f.s) }
+})

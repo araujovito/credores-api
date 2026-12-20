@@ -72,7 +72,7 @@ function listaConfigurada(valor, padrao) {
 
 function criar({ env }) {
   const porCpf = listaConfigurada(env.PROCESSOS_RJ_CPF, ['TJRJ', 'TRF2', 'TRT1'])
-  for (const t of porCpf) if (!SERVICOS_CPF[t] && t !== 'TRT1') throw new Error(`PROCESSOS_RJ_CPF: tribunal sem serviço por CPF: ${t}`)
+  for (const t of porCpf) if (!SERVICOS_CPF[t] && !['TRT1', 'CNIA'].includes(t)) throw new Error(`PROCESSOS_RJ_CPF: tribunal sem serviço por CPF: ${t}`)
   const porNome = exigirTribunaisPermitidos(listaConfigurada(env.PROCESSOS_RJ_DJEN, []))
   if (!porCpf.length && !porNome.length) throw new Error('PROCESSOS_RJ_CPF e PROCESSOS_RJ_DJEN vazios: nada a consultar')
   const cliente = porCpf.length ? criarCliente(env) : null
@@ -109,6 +109,17 @@ function criar({ env }) {
     }
   }
 
+  // Cadastro Nacional de Condenações por Improbidade e Inelegibilidade (CNJ):
+  // não é tribunal, mas responde pelo CPF "consta / não consta", como uma certidão.
+  async function certidaoCnia(cpf, signal, limiteMs) {
+    const r = await cliente.chamar('cnj/improbidade', { cpf }, { signal, limiteMs })
+    const d = r.data[0] || {}
+    if (typeof d.certidao_negativa !== 'boolean') throw invalida(r)
+    const registros = Number.isInteger(d.registros) ? d.registros : Array.isArray(d.registros_lista) ? d.registros_lista.length : 0
+    return { certidao: { consta: !d.certidao_negativa || registros > 0 }, quantidade: registros, documentos: await cliente.comprovante(r.j, 'certidao-cnia', signal), custoCentavos: r.custoCentavos }
+  }
+  const certidoes = { TRT1: certidaoTrt1, CNIA: certidaoCnia }
+
   return {
     nome: 'processos-rj',
     // nomes: grafias do titular (a do termo e, quando o serviço tem, a da
@@ -126,7 +137,7 @@ function criar({ env }) {
         return { completo: partes.every(x => x.completo), processos: [...juntos.values()] }
       }
       const tarefas = [
-        ...porCpf.map(t => ({ tribunal: t, meio: t === 'TRT1' ? 'certidao' : 'cpf', fazer: () => (t === 'TRT1' ? certidaoTrt1(cpf, signal, limiteMs) : listaPorCpf(t, cpf, grafias, signal, limiteMs)) })),
+        ...porCpf.map(t => ({ tribunal: t, meio: certidoes[t] ? 'certidao' : 'cpf', fazer: () => (certidoes[t] ? certidoes[t](cpf, signal, limiteMs) : listaPorCpf(t, cpf, grafias, signal, limiteMs)) })),
         ...porNome.map(t => ({ tribunal: t, meio: 'nome', fazer: () => porNomeNoDjen(t) })),
       ]
       const resultados = await Promise.allSettled(tarefas.map(t => t.fazer()))
@@ -148,7 +159,7 @@ function criar({ env }) {
         if (Number.isSafeInteger(v.custoCentavos)) custos.push(v.custoCentavos)
         if (t.meio === 'certidao') {
           documentos.push(...v.documentos)
-          cobertura.push({ tribunal: t.tribunal, meio: t.meio, situacao: 'ok', certidao: v.certidao })
+          cobertura.push({ tribunal: t.tribunal, meio: t.meio, situacao: 'ok', certidao: v.certidao, ...(Number.isInteger(v.quantidade) ? { quantidade: v.quantidade } : {}) })
           return
         }
         if (v.completo === false) completo = false

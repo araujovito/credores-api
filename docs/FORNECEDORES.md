@@ -171,3 +171,34 @@ Um fornecedor que recebe CPF age como **operador** de dados pessoais: o contrato
 ## Testando um módulo novo
 
 Copie o padrão de `test/api.test.js`: suba um servidor HTTP falso que responda como o fornecedor e confira tradução, paginação, tempo limite e documentos sem gastar créditos.
+
+## Fontes que ainda faltam (pesquisa de 20/12/2026)
+
+Levantamento em documentação e páginas públicas, sem criar contas nem testar com CPF. "Não verificado" = a página não abriu ou a informação não é publicada.
+
+**Integrado depois da pesquisa (opcional, desligado por padrão):**
+
+| O quê | Como ligar | Custo | Situação |
+|---|---|---|---|
+| Dívida ativa do Estado do RJ (PGE-RJ), Infosimples `pge/rj/divida-ativa` | `DIVIDAS_PGE_RJ=ativado` | ~R$ 0,28 | Testado com resposta "nada encontrado" (612). **O formato da resposta positiva ainda não foi visto**: o código guarda a quantidade de registros e o comprovante, e soma valores só se vierem em campo previsível. A descrição do serviço fala em débitos de veículo; não está claro se a busca por CPF cobre todos os débitos |
+| Improbidade e inelegibilidade (CNIA/CNJ), Infosimples `cnj/improbidade` | `CNIA` em `PROCESSOS_RJ_CPF` | ~R$ 0,26 | Testado com certidão negativa real; formato conferido |
+
+**Testado e não integrado:** mandados de prisão (BNMP), Infosimples `cnj/mandados-prisao`: estourou o tempo (605) na única tentativa, sem cobrança. É dado criminal: integrar depende também de o termo cobrir.
+
+**Lacunas que continuam:**
+
+| Lacuna | O que existe | Custo | Ressalva |
+|---|---|---|---|
+| **Protestos em cartório** | Sem API oficial do CENPROT; a Infosimples descontinuou. Via verificada: Direct Data (diz-se homologada pelo CENPROT; não confirmado no IEPTB) | R$ 1,51 a R$ 6,10 por consulta, pré-pago | Outro fornecedor e outro contrato |
+| **Negativações (birôs)** | Nenhum birô publica preço de API. Revenda pela Direct Data: Quod Score R$ 1,98; Quod negativações R$ 2,38; Boa Vista PF R$ 11,18 | por consulta | O revendedor exige finalidade legítima (concessão de crédito); regras de cadastro positivo não verificadas |
+| **Dívidas bancárias (SCR/Registrato)** | Só o próprio titular acessa; não há API para terceiro | grátis para o titular | Caminho prático: o titular emite o relatório e anexa |
+| **Sanções federais (CEIS, CNEP, CEAF, PEP)** | API oficial do Portal da Transparência (CGU), por CPF | grátis, exige chave (cadastro gov.br) | Não verificado se o CPF vem mascarado na resposta |
+| **TCU (inabilitados, inidôneos, contas irregulares)** | Webservices do TCU, por CPF ou nome | grátis | Autenticação não documentada |
+| **Sócio de empresas** | Base aberta do CNPJ (Receita): nome + CPF mascarado. API Minha Receita aceita o CPF mascarado | grátis | Homônimo residual; enviar os dígitos do meio a terceiro ainda é dado pessoal |
+| **Dívida ativa da União por nome** | CSV trimestral da PGFN, com CPF mascarado | grátis, carga local | Já coberto por CPF pela Infosimples |
+| **Dívida ativa do Município do Rio** | Só formulário com reCAPTCHA e prazo de 10 dias | — | Não automatizável |
+
+**Outros serviços da Infosimples para pessoa física que não usamos** (R$ 0,22 a R$ 0,32 cada): `tribunal/trf2/certidao` (exige nascimento), `tribunal/trf/cert-unificada`, `cnj/seeu/processos` (execução penal), `tribunal/stj/certidao-negativa`, `mpf/certidao-negativa`, `mpt/rj/cnf`, `tribunal/tse/situacao`, `sit/trabalho-escravo`, `cvm/processo-administrativo`, `ofac/sancoes`, `bcb/valores-receber`. A franquia mínima da Infosimples é de R$ 100 por mês por conta.
+
+**Ordem sugerida para as próximas integrações:** (1) Portal da Transparência, grátis e oficial; (2) protestos pela Direct Data, a maior lacuna para crédito, depois de confirmar a homologação; (3) TCU; (4) sócio de empresas pela base da Receita.
+

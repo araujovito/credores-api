@@ -100,3 +100,36 @@ test('timeout enviado à Infosimples nunca fica abaixo de 15 s e 604 é erro de 
     assert.equal(f.pedidos[0].p.timeout, '15')
   } finally { await fechar(f.s) }
 })
+
+test('Dívidas: dívida ativa do Estado do RJ é opcional; 612 é "não consta"; positiva conta registros e soma se houver valor', async () => {
+  let modo = 'limpo'
+  const f = falso({
+    'receita-federal/pgfn/devedores': () => [612, []],
+    'tribunal/tst/cndt': () => [200, [{ consta: false, total_de_processos: '', processos_encontrados: [] }]],
+    'pge/rj/divida-ativa': () => modo === 'limpo' ? [612, []] : modo === 'fora' ? [615, []]
+      : [200, [{ cda: '2020/123', natureza: 'IPVA', valor_total: 'R$ 1.200,50' }, { cda: '2021/456', natureza: 'ICMS', valor_total: 'R$ 300,00' }]],
+  })
+  const url = await ouvir(f.s)
+  const base = { INFOSIMPLES_BASE_URL: `${url}/api/v2/consultas/`, INFOSIMPLES_TOKEN: 'tk' }
+  try {
+    // Desligado (padrão): o serviço não é chamado.
+    let r = validarResposta('dividas', await dividas.criar({ env: base }).consultar({ cpf: '52998224725' }), 1e6)
+    assert.equal(r.dados.estadualRj, undefined)
+    assert.ok(!f.pedidos.some(p => p.servico === 'pge/rj/divida-ativa'))
+    assert.throws(() => dividas.criar({ env: { ...base, DIVIDAS_PGE_RJ: 'sim' } }), /DIVIDAS_PGE_RJ/)
+
+    const a = dividas.criar({ env: { ...base, DIVIDAS_PGE_RJ: 'ativado' } })
+    r = validarResposta('dividas', await a.consultar({ cpf: '52998224725' }), 1e6)
+    assert.deepEqual(r.dados.estadualRj, { situacao: 'ok', consta: false })
+    modo = 'devedor'
+    r = validarResposta('dividas', await a.consultar({ cpf: '52998224725' }), 1e6)
+    assert.deepEqual(r.dados.estadualRj, { situacao: 'ok', consta: true, registros: 2, totalCentavos: 150050 })
+    const c = consolidar({ dividas: { situacao: 'ok', dados: r.dados } }, 'Marina Exemplo')
+    assert.ok(c.alertas.some(x => x.codigo === 'divida_ativa_estadual' && x.mensagem.includes('2 registro') && x.mensagem.includes('1.500,50')))
+    assert.equal(c.resumo.dividas.estadualRj.registros, 2)
+    modo = 'fora'
+    r = validarResposta('dividas', await a.consultar({ cpf: '52998224725' }), 1e6)
+    assert.equal(r.dados.estadualRj.situacao, 'falha')
+    assert.ok(consolidar({ dividas: { situacao: 'ok', dados: r.dados } }, 'X').alertas.some(x => x.codigo === 'consulta_parcial' && x.mensagem.includes('Estado do RJ')))
+  } finally { await fechar(f.s) }
+})

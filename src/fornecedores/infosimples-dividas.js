@@ -2,7 +2,8 @@
 // Infosimples — dívidas públicas e trabalhistas (fonte: dividas).
 //   receita-federal/pgfn/devedores : inscritos em dívida ativa da União e do FGTS
 //   tribunal/tst/cndt               : débitos trabalhistas (Banco Nacional de Devedores Trabalhistas)
-// As duas rodam em paralelo; se uma falhar, a outra vale e a falha aparece por parte.
+//   pge/rj/divida-ativa             : dívida ativa do Estado do RJ (opcional: DIVIDAS_PGE_RJ=ativado)
+// Rodam em paralelo; se uma falhar, as outras valem e a falha aparece por parte.
 //
 //   FONTE_DIVIDAS=infosimples-dividas
 //   INFOSIMPLES_TOKEN=...
@@ -41,7 +42,19 @@ function trabalhistaDe(r) {
   }
 }
 
+// Dívida ativa do Estado do RJ. 612 = nada encontrado. O formato da resposta
+// positiva ainda não foi visto em consulta real (só o "nada consta"): fica a
+// quantidade de registros e o comprovante; os valores são lidos se vierem em
+// campos de nome previsível, e conferidos no comprovante.
+function estadualRjDe(r) {
+  if (r.code === 612 || !r.data.length) return { situacao: 'ok', consta: false }
+  const valores = r.data.map(d => centavosDe(d?.valor_total ?? d?.valor_atualizado ?? d?.valor)).filter(Number.isSafeInteger)
+  return { situacao: 'ok', consta: true, registros: r.data.length, ...(valores.length === r.data.length ? { totalCentavos: valores.reduce((a, b) => a + b, 0) } : {}) }
+}
+
 function criar({ env }) {
+  if (!['ativado', 'desativado', undefined, ''].includes(env.DIVIDAS_PGE_RJ)) throw new Error('DIVIDAS_PGE_RJ deve ser ativado ou desativado')
+  const comPgeRj = env.DIVIDAS_PGE_RJ === 'ativado'
   const cliente = criarCliente(env)
   const limiteMs = Number(env.TEMPO_LIMITE_MS_DIVIDAS || env.TEMPO_LIMITE_MS || 60000)
   return {
@@ -50,6 +63,7 @@ function criar({ env }) {
       const partes = await Promise.allSettled([
         cliente.chamar('receita-federal/pgfn/devedores', { cpf }, { signal, limiteMs, aceitar: [612] }),
         cliente.chamar('tribunal/tst/cndt', { cpf }, { signal, limiteMs }),
+        ...(comPgeRj ? [cliente.chamar('pge/rj/divida-ativa', { cpf }, { signal, limiteMs, aceitar: [612] })] : []),
       ])
       const custos = partes.map(p => (p.status === 'fulfilled' ? p.value.custoCentavos : p.reason?.custoCentavos))
       const ler = (p, f) => {
@@ -58,13 +72,18 @@ function criar({ env }) {
       }
       const pgfn = ler(partes[0], pgfnDe)
       const trabalhista = ler(partes[1], trabalhistaDe)
-      if (pgfn.situacao === 'falha' && trabalhista.situacao === 'falha') {
-        const e = new ErroFonte(pgfn.erro === trabalhista.erro ? pgfn.erro : 'fontes_indisponiveis')
+      const estadualRj = comPgeRj ? ler(partes[2], estadualRjDe) : null
+      const todas = [pgfn, trabalhista, ...(estadualRj ? [estadualRj] : [])]
+      if (todas.every(p => p.situacao === 'falha')) {
+        const e = new ErroFonte(todas.every(p => p.erro === pgfn.erro) ? pgfn.erro : 'fontes_indisponiveis')
         e.custoCentavos = somaCustos(...custos)
         throw e
       }
-      const documentos = partes[1].status === 'fulfilled' ? await cliente.comprovante(partes[1].value.j, 'cndt', signal) : []
-      return { dados: { pgfn, trabalhista }, documentos, custoCentavos: somaCustos(...custos) }
+      const documentos = [
+        ...(partes[1].status === 'fulfilled' ? await cliente.comprovante(partes[1].value.j, 'cndt', signal) : []),
+        ...(estadualRj?.consta ? await cliente.comprovante(partes[2].value.j, 'divida-ativa-rj', signal) : []),
+      ]
+      return { dados: { pgfn, trabalhista, ...(estadualRj ? { estadualRj } : {}) }, documentos, custoCentavos: somaCustos(...custos) }
     },
   }
 }
