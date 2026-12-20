@@ -1103,6 +1103,27 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   })
 
   let verificando = false
+  // Aviso ao sistema de origem (AVISO_URL): só identificadores, nunca CPF, nome, número de processo ou texto.
+  // Assinado: cabeçalho X-Credores-Assinatura = HMAC-SHA256(segredo, "<instante>.<corpo>") em hexadecimal.
+  // Uma tentativa; a falha fica registrada e não afeta a verificação (o sistema de origem ainda pode consultar a lista).
+  async function avisar(evento, dados) {
+    if (!config.aviso) return null
+    const instante = String(config.agora())
+    const corpo = JSON.stringify({ evento, em: new Date(config.agora()).toISOString(), ...dados })
+    const assinatura = crypto.createHmac('sha256', config.aviso.segredo).update(`${instante}.${corpo}`).digest('hex')
+    const inicio = Date.now()
+    let situacao = 'entregue'
+    try {
+      const r = await fetch(config.aviso.url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000), body: corpo,
+        headers: { 'content-type': 'application/json', 'user-agent': 'credores-api/1.0', 'x-credores-instante': instante, 'x-credores-assinatura': assinatura } })
+      try { await r.body?.cancel() } catch { /* sem corpo */ }
+      if (!r.ok) situacao = `http_${r.status}`
+    } catch (e) { situacao = e?.name === 'TimeoutError' ? 'tempo_esgotado' : 'falha_rede' }
+    db.prepare('insert into chamadas_fornecedor (em, fonte, fornecedor, situacao, codigo_erro, duracao_ms, custo_centavos) values (?, ?, ?, ?, ?, ?, ?)')
+      .run(config.agora(), 'aviso', 'sistema-de-origem', situacao === 'entregue' ? 'ok' : 'falha', situacao === 'entregue' ? null : situacao, Date.now() - inicio, 0)
+    return situacao
+  }
+
   async function verificarMonitoramento(operador = 'sistema', { limite } = {}) {
     exigirDatajud()
     if (verificando) throw new ErroServico(409, 'verificacao_em_andamento', 'Já existe uma verificação em andamento.')
@@ -1111,6 +1132,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const corte = config.agora() - config.monitoramento.intervaloHoras * 3_600_000
     const r = { verificados: 0, comNovidade: 0, falhas: 0, falhasPublicacoes: 0, encerrados: 0, interrompidaPorLimite: false }
     let djenSuspenso = false, errosDjenSeguidos = 0
+    const comNovidade = []
     try {
       const fila = db.prepare(`select * from monitorados where situacao = 'ativo' and (verificado_em is null or verificado_em <= ?)
         order by coalesce(verificado_em, 0), criado_em limit ?`).all(corte, lote)
@@ -1201,15 +1223,16 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
           })
           if (!gravou) continue
           r.verificados++
-          if (novos.length) r.comNovidade++
+          if (novos.length) { r.comNovidade++; comNovidade.push({ monitoradoId: l.id, autorizacaoId: l.autorizacao_id, novos: novos.length }) }
         } catch {
           r.falhas++
           try { db.prepare("update monitorados set verificado_em = ?, ultimo_erro = 'erro_interno' where id = ?").run(config.agora(), l.id) } catch { /* linha eliminada */ }
         }
       }
       const pendentes = db.prepare("select count(*) n from monitorados where situacao = 'ativo' and (verificado_em is null or verificado_em <= ?)").get(corte).n
-      auditar(operador, 'monitoramento.verificado', null, { ...r, pendentes })
-      return { ...r, pendentes }
+      const aviso = comNovidade.length ? await avisar('monitoramento.novidade', { itens: comNovidade }) : null
+      auditar(operador, 'monitoramento.verificado', null, { ...r, pendentes, ...(aviso ? { aviso } : {}) })
+      return { ...r, pendentes, ...(aviso ? { aviso } : {}) }
     } finally {
       verificando = false
     }

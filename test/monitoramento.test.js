@@ -692,3 +692,47 @@ test('identidade (rodada 3): descarte sem conferência só com declaração expl
   acesso = ctx.servico.dadosDoTitular('admin', { cpf: CPF })
   assert.ok(JSON.stringify(acesso.monitorados).includes('TERCEIRO SIGILOSO'))
 })
+
+test('aviso ao sistema de origem: novidade do monitoramento dispara um POST assinado, só com identificadores', async () => {
+  const httpN = require('node:http'), cryptoN = require('node:crypto')
+  const recebidos = []
+  let responder = 200
+  const destino = httpN.createServer((req, res) => {
+    let corpo = ''
+    req.on('data', c => { corpo += c })
+    req.on('end', () => { recebidos.push({ cabecalhos: req.headers, corpo }); res.statusCode = responder; res.end() })
+  })
+  await new Promise(ok => destino.listen(0, '127.0.0.1', ok))
+  const url = `http://127.0.0.1:${destino.address().port}/aviso`
+  const SEGREDO = 'segredo-de-teste-com-mais-de-32-caracteres'
+  const { carregarConfig } = require('../src/config')
+  const baseEnv = { MODO: 'demonstracao', CHAVE_CIFRA: cryptoN.randomBytes(32).toString('base64'), CHAVE_HMAC: cryptoN.randomBytes(32).toString('base64'), CHAVES_API_SHA256: 'a'.repeat(64), BANCO: ':memory:' }
+  assert.throws(() => carregarConfig({ ...baseEnv, AVISO_URL: 'http://exemplo.invalid/x', AVISO_SEGREDO: SEGREDO }), /HTTPS/)
+  assert.throws(() => carregarConfig({ ...baseEnv, AVISO_URL: url, AVISO_SEGREDO: 'curto' }), /AVISO_SEGREDO/)
+  try {
+    const dj = datajudFalso()
+    dj.movimentos.set(POR_CPF, [mov('2025-01-10T10:00:00.000Z', 'Distribuição')])
+    const ctx = montar({ datajud: dj, env: { AVISO_URL: url, AVISO_SEGREDO: SEGREDO }, fornecedores: {} })
+    const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+    const [m] = ctx.servico.incluirMonitoramento('op1', aut.id, { numeros: [POR_CPF] }).incluidos
+    let v = await ctx.servico.verificarMonitoramento('sistema')
+    assert.equal(v.aviso, undefined, 'sem novidade, sem aviso')
+    assert.equal(recebidos.length, 0)
+    dj.movimentos.set(POR_CPF, [mov('2025-03-01T10:00:00.000Z', 'Sentença'), mov('2025-01-10T10:00:00.000Z', 'Distribuição')])
+    ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
+    assert.equal(v.aviso, 'entregue')
+    const { cabecalhos, corpo } = recebidos[0]
+    const esperado = cryptoN.createHmac('sha256', SEGREDO).update(`${cabecalhos['x-credores-instante']}.${corpo}`).digest('hex')
+    assert.equal(cabecalhos['x-credores-assinatura'], esperado)
+    const dados = JSON.parse(corpo)
+    assert.equal(dados.evento, 'monitoramento.novidade')
+    assert.deepEqual(dados.itens, [{ monitoradoId: m.id, autorizacaoId: aut.id, novos: 1 }])
+    assert.ok(!corpo.includes(CPF) && !corpo.includes('Marina') && !corpo.includes(POR_CPF) && !corpo.includes('Sentença'), 'nada de dado pessoal no aviso')
+    // Destino fora do ar: a verificação conclui e a falha fica registrada.
+    responder = 500
+    dj.movimentos.set(POR_CPF, [mov('2025-04-01T10:00:00.000Z', 'Baixa'), ...dj.movimentos.get(POR_CPF)])
+    ctx.avancarDias(8); v = await ctx.servico.verificarMonitoramento('sistema')
+    assert.deepEqual([v.comNovidade, v.aviso], [1, 'http_500'])
+    assert.equal(ctx.db.prepare("select codigo_erro e from chamadas_fornecedor where fonte = 'aviso' order by id desc limit 1").get().e, 'http_500')
+  } finally { await new Promise(ok => destino.close(ok)) }
+})

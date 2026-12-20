@@ -336,6 +336,17 @@ Consulta no DataJud, um de cada vez, os processos ativos que não foram verifica
 
 Com `MONITORAMENTO=ativado`, o próprio serviço roda esse ciclo a cada hora, em lotes de `MONITORAMENTO_LOTE`. Sem ele, o sistema de origem chama a rota quando quiser (ex.: cron diário).
 
+**Aviso de novidade (opcional)** — com `AVISO_URL` e `AVISO_SEGREDO` no `.env`, ao fim de cada verificação que achou novidade o serviço faz um `POST` para o sistema de origem:
+
+```json
+{ "evento": "monitoramento.novidade", "em": "2026-12-20T18:00:00.000Z", "itens": [ { "monitoradoId": "…", "autorizacaoId": "…", "novos": 2 } ] }
+```
+
+- Só identificadores: nada de CPF, nome, número de processo ou texto. O conteúdo é buscado depois em `GET /v1/monitoramento/{id}`, com a chave de API.
+- Assinatura: cabeçalho `X-Credores-Assinatura` = HMAC-SHA256, em hexadecimal, de `"<X-Credores-Instante>.<corpo>"` com `AVISO_SEGREDO`. Quem recebe confere a assinatura e recusa instante antigo.
+- Uma tentativa, com limite de 10 s; a falha aparece em `aviso` na resposta da verificação (`entregue`, `http_500`, `tempo_esgotado`, `falha_rede`) e nas métricas (fonte `aviso`). O aviso é conveniência: a lista do monitoramento continua sendo a fonte.
+- `AVISO_URL` precisa ser HTTPS (HTTP só para a própria máquina); `AVISO_SEGREDO`, 32 caracteres ou mais.
+
 **Consultar** — `GET /v1/monitoramento?autorizacaoId=…&situacao=ativo` lista (os com novidade mais recente primeiro); `GET /v1/monitoramento/{id}` traz o resumo atual (capa e 20 últimos andamentos por grau) e as últimas 50 novidades.
 
 **Encerrar** — `POST /v1/monitoramento/{id}/encerramento`.

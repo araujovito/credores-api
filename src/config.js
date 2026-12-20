@@ -14,6 +14,16 @@ function chave32(env, nome) {
   return bytes
 }
 
+function avisoDe(env) {
+  if (!env.AVISO_URL) return null
+  let u
+  try { u = new URL(env.AVISO_URL) } catch { throw new ErroConfig('AVISO_URL não é uma URL válida') }
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)
+  if (u.protocol !== 'https:' && !(local && u.protocol === 'http:')) throw new ErroConfig('AVISO_URL precisa usar HTTPS (HTTP só para a própria máquina)')
+  if (!/^.{32,}$/.test(env.AVISO_SEGREDO || '')) throw new ErroConfig('AVISO_SEGREDO é obrigatório com AVISO_URL (32 caracteres ou mais): assina o aviso')
+  return { url: u.href, segredo: env.AVISO_SEGREDO }
+}
+
 function inteiro(env, nome, padrao, min, max) {
   if (env[nome] === undefined || env[nome] === '') return padrao
   const n = Number(env[nome])
@@ -77,6 +87,8 @@ function carregarConfig(env = process.env) {
     tempoLimiteDatajudMs: inteiro(env, 'TEMPO_LIMITE_MS_DATAJUD', 90000, 100, 600000),
     // Monitoramento (DataJud): cada processo é verificado de novo depois de
     // MONITORAMENTO_INTERVALO_HORAS; cada ciclo verifica no máximo MONITORAMENTO_LOTE.
+    // Aviso ao sistema de origem quando o monitoramento acha novidade: só identificadores, assinado com HMAC.
+    aviso: avisoDe(env),
     monitoramento: {
       automatico: (env.MONITORAMENTO || 'desativado') === 'ativado',
       intervaloHoras: inteiro(env, 'MONITORAMENTO_INTERVALO_HORAS', 168, 1, 720),
