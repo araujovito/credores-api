@@ -79,7 +79,8 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
     resumo.judicial = { completo: fontes.judicial.dados.completo, quantidade: vistos.size, ...grupos, ...(cobertura ? { cobertura } : {}) }
     for (const c of cobertura || []) {
       const como = { cpf: 'pelo CPF', nome: 'pelo nome', certidao: 'da certidão' }[c.meio]
-      if (c.situacao === 'falha') alerta('judicial', 'tribunal_nao_consultado', `A consulta ${como} no ${c.tribunal} falhou (${c.erro}): processos desse tribunal podem estar faltando.`)
+      if (c.situacao === 'falha' && ['CNIA', 'TCU'].includes(c.tribunal)) alerta('judicial', 'cadastro_nao_consultado', `A consulta ao cadastro ${c.tribunal === 'CNIA' ? 'de improbidade do CNJ' : 'de sanções do TCU'} falhou (${c.erro}): repetir a análise para ter esse resultado.`)
+      else if (c.situacao === 'falha') alerta('judicial', 'tribunal_nao_consultado', `A consulta ${como} no ${c.tribunal} falhou (${c.erro}): processos desse tribunal podem estar faltando.`)
       if (c.tribunal === 'CNIA') {
         if (c.certidao?.consta) alerta('judicial', 'improbidade', `Consta registro no cadastro de condenações por improbidade e inelegibilidade do CNJ${c.quantidade ? ` (${c.quantidade})` : ''}: ler a certidão.`)
       } else if (c.tribunal === 'TCU') {
@@ -115,7 +116,7 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
     if (pgfn.consta) alerta('dividas', 'divida_ativa_uniao', pgfn.totalCentavos === null
       ? 'Inscrito em dívida ativa da União/FGTS; valor não pôde ser lido, conferir na fonte.'
       : `Inscrito em dívida ativa da União/FGTS: total de R$ ${(pgfn.totalCentavos / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}.`)
-    if (estadualRj?.consta) alerta('dividas', 'divida_ativa_estadual', `Consta na dívida ativa do Estado do RJ (${estadualRj.registros} registro(s))${Number.isSafeInteger(estadualRj.totalCentavos) ? `: R$ ${(estadualRj.totalCentavos / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : ''}. Conferir no comprovante.`)
+    if (estadualRj?.consta) alerta('dividas', 'divida_ativa_estadual', `A consulta à dívida ativa do Estado do RJ devolveu ${estadualRj.registros} registro(s)${Number.isSafeInteger(estadualRj.totalCentavos) ? `: R$ ${(estadualRj.totalCentavos / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : ''}. Conferir no comprovante.`)
     if (trabalhista.consta) alerta('dividas', 'debito_trabalhista', `Consta no Banco Nacional de Devedores Trabalhistas (${trabalhista.totalProcessos} processo(s)).`)
   }
 

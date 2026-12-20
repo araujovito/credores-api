@@ -32,6 +32,7 @@ const { criarDjen, exigirTribunaisPermitidos } = require('../djen')
 const { chaveNome } = require('../cpf')
 const { requisitarJson, exigirUrlSegura } = require('./http')
 
+const CADASTROS = ['CNIA', 'TCU']
 const LISTAS_TCU = { inabilitados: 'responsaveis-inabilitados', inidoneos: 'responsaveis-inidoneos', contasIrregulares: 'responsaveis-contas-irregulares', finsEleitorais: 'responsaveis-fins-eleitorais' }
 
 const SERVICOS_CPF = {
@@ -49,7 +50,7 @@ function mascaraCnj(v) {
 
 // autor/reu chegam como texto, lista de textos ou lista de objetos com nome.
 const nomesDe = v => (Array.isArray(v) ? v : v === undefined || v === null ? [] : [v])
-  .flatMap(x => (typeof x === 'string' ? x.split(/\s*(?:;|\n|\be outros?\b)\s*/i) : [x?.nome]))
+  .flatMap(x => (typeof x === 'string' ? x.slice(0, 4000).split(/;|\n|\be outros?\b/i).map(y => y.trim()) : [x?.nome]))
   .map(n => texto(n)).filter(Boolean)
 
 // A busca foi pelo CPF: o processo é do titular. O polo vem do nome dele
@@ -123,8 +124,11 @@ function criar({ env }) {
     const r = await cliente.chamar('cnj/improbidade', { cpf }, { signal, limiteMs })
     const d = r.data[0] || {}
     if (typeof d.certidao_negativa !== 'boolean') throw invalida(r)
-    const registros = Number.isInteger(d.registros) ? d.registros : Array.isArray(d.registros_lista) ? d.registros_lista.length : 0
-    return { certidao: { consta: !d.certidao_negativa || registros > 0 }, quantidade: registros, documentos: await cliente.comprovante(r.j, 'certidao-cnia', signal), custoCentavos: r.custoCentavos }
+    const n = typeof d.registros === 'string' && /^\d+$/.test(d.registros) ? Number(d.registros) : d.registros
+    const registros = Number.isInteger(n) ? n : Array.isArray(d.registros_lista) ? d.registros_lista.length : 0
+    // "Negativa" com registros (ou positiva e negativa ao mesmo tempo) é contradição: não se escolhe um lado.
+    if ((d.certidao_negativa && registros > 0) || d.certidao_positiva === d.certidao_negativa) throw invalida(r)
+    return { certidao: { consta: !d.certidao_negativa }, quantidade: registros, documentos: await cliente.comprovante(r.j, 'certidao-cnia', signal), custoCentavos: r.custoCentavos }
   }
   // TCU: quatro listas públicas, filtradas pelo CPF no corpo do pedido. O serviço
   // devolve a LISTA INTEIRA quando o filtro não é reconhecido: por isso cada
@@ -173,7 +177,8 @@ function criar({ env }) {
       tarefas.forEach((t, i) => {
         const r = resultados[i]
         if (r.status === 'rejected') {
-          completo = false
+          // Cadastro de sanção (CNIA, TCU) não é lista de processos: a falha aparece na cobertura, sem tornar a lista incompleta.
+          if (!CADASTROS.includes(t.tribunal)) completo = false
           if (Number.isSafeInteger(r.reason?.custoCentavos)) custos.push(r.reason.custoCentavos)
           cobertura.push({ tribunal: t.tribunal, meio: t.meio, situacao: 'falha', erro: r.reason instanceof ErroFonte ? r.reason.codigo : 'erro_fornecedor' })
           return

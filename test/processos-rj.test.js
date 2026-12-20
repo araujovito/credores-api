@@ -303,8 +303,8 @@ test('publicações do processo: lê as páginas seguintes e avisa quando não l
 })
 
 test('RJ: cadastro de improbidade do CNJ (CNIA) entra como certidão quando configurado', async () => {
-  let registros = 0
-  const f = falso({ infosimples: { 'cnj/improbidade': () => [200, [{ certidao_negativa: registros === 0, certidao_positiva: registros > 0, registros, registros_lista: Array.from({ length: registros }, () => ({})) }]] } })
+  let registros = 0, forcada = null
+  const f = falso({ infosimples: { 'cnj/improbidade': () => forcada ?? [200, [{ certidao_negativa: registros === 0, certidao_positiva: registros > 0, registros, registros_lista: Array.from({ length: registros }, () => ({})) }]] } })
   const url = await ouvir(f.s)
   try {
     const a = processosRj.criar({ env: { ...env(url), PROCESSOS_RJ_CPF: 'TJRJ,CNIA', PROCESSOS_RJ_DJEN: '' } })
@@ -315,6 +315,10 @@ test('RJ: cadastro de improbidade do CNJ (CNIA) entra como certidão quando conf
     r = validarResposta('judicial', await a.consultar({ cpf: '52998224725', nome: 'Marina Exemplo' }), 1e6)
     const codigos = consolidar({ judicial: { situacao: 'ok', dados: r.dados } }, 'Marina Exemplo').alertas.map(x => x.codigo)
     assert.ok(codigos.includes('improbidade') && !codigos.includes('acao_trabalhista'))
+    // Resposta contraditória (negativa com registros, em texto) não vira "nada consta" nem "consta": falha.
+    forcada = [200, [{ certidao_negativa: true, certidao_positiva: false, registros: '2' }]]
+    r = validarResposta('judicial', await a.consultar({ cpf: '52998224725', nome: 'Marina Exemplo' }), 1e6)
+    assert.equal(r.dados.cobertura.find(c => c.tribunal === 'CNIA').erro, 'resposta_invalida')
   } finally { await fechar(f.s) }
 })
 
@@ -378,6 +382,8 @@ test('RJ: listas do TCU pelo CPF; resposta com registro de outra pessoa (filtro 
     modo = 'lista-inteira'
     r = await consultar()
     assert.deepEqual(r.dados.cobertura.find(c => c.tribunal === 'TCU'), { tribunal: 'TCU', meio: 'certidao', situacao: 'falha', erro: 'resposta_invalida' })
-    assert.equal(r.dados.completo, false)
+    assert.equal(r.dados.completo, true, 'cadastro de sanção que falha não torna a lista de processos incompleta')
+    const depois = consolidar({ judicial: { situacao: 'ok', dados: r.dados } }, 'Marina Exemplo').alertas.map(x => x.codigo)
+    assert.ok(depois.includes('cadastro_nao_consultado') && !depois.includes('tribunal_nao_consultado') && !depois.includes('cobertura_parcial'))
   } finally { await fechar(f.s); await fechar(tcu) }
 })

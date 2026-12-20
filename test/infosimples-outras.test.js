@@ -106,7 +106,7 @@ test('Dívidas: dívida ativa do Estado do RJ é opcional; 612 é "não consta";
   const f = falso({
     'receita-federal/pgfn/devedores': () => [612, []],
     'tribunal/tst/cndt': () => [200, [{ consta: false, total_de_processos: '', processos_encontrados: [] }]],
-    'pge/rj/divida-ativa': () => modo === 'limpo' ? [612, []] : modo === 'fora' ? [615, []]
+    'pge/rj/divida-ativa': () => modo === 'limpo' ? [612, []] : modo === 'fora' ? [615, []] : modo === 'vazio' ? [200, []] : modo === 'estranho' ? [200, ['texto', null, 5]]
       : [200, [{ cda: '2020/123', natureza: 'IPVA', valor_total: 'R$ 1.200,50' }, { cda: '2021/456', natureza: 'ICMS', valor_total: 'R$ 300,00' }]],
   })
   const url = await ouvir(f.s)
@@ -124,6 +124,13 @@ test('Dívidas: dívida ativa do Estado do RJ é opcional; 612 é "não consta";
     modo = 'devedor'
     r = validarResposta('dividas', await a.consultar({ cpf: '52998224725' }), 1e6)
     assert.deepEqual(r.dados.estadualRj, { situacao: 'ok', consta: true, registros: 2, totalCentavos: 150050 })
+    // Só o 612 é "nada consta": 200 sem dados ou com itens que não são registros é resposta fora do formato.
+    for (const m of ['vazio', 'estranho']) {
+      modo = m
+      const x = validarResposta('dividas', await a.consultar({ cpf: '52998224725' }), 1e6)
+      assert.deepEqual(x.dados.estadualRj, { situacao: 'falha', erro: 'resposta_invalida' }, m)
+    }
+    modo = 'devedor'
     const c = consolidar({ dividas: { situacao: 'ok', dados: r.dados } }, 'Marina Exemplo')
     assert.ok(c.alertas.some(x => x.codigo === 'divida_ativa_estadual' && x.mensagem.includes('2 registro') && x.mensagem.includes('1.500,50')))
     assert.equal(c.resumo.dividas.estadualRj.registros, 2)

@@ -642,3 +642,49 @@ test('andamentos (rodada 2): quem nunca foi consultado vem antes de quem falhou;
   assert.equal(c.andamentos.resumo.naoConsultados, 0, 'os dois que faltavam foram consultados antes de repetir os que falham')
   assert.equal(c.andamentos.situacao, 'parcial')
 })
+
+test('identidade (rodada 3): descarte sem conferência só com declaração explícita; lote não apaga o histórico da outra análise; acesso do titular', async () => {
+  const dj = datajudFalso()
+  const N = i => cnj(String(5003000 + i), '2025', '8', '19', '0001')
+  const lista = [1, 2, 3].map(i => ({ numeroCnj: N(i), polo: 'Réu', classe: 'Cobrança', situacao: 'Ativo', identificadoPor: 'nome' }))
+  const judicial = { nome: 'fixo', consultar: async () => ({ dados: { completo: true, processos: lista }, custoCentavos: 0 }) }
+  let djenFora = true
+  const djen = { publicacoesDoProcesso: async () => { if (djenFora) throw new ErroFonte('http_503')
+    return { total: 1, partes: [], advogados: [], cpfNoTexto: null, outroCpfJuntoAoNome: false, chaves: ['p2|1'], publicacoes: [{ chave: 'p2|1', data: '2026-12-01', documento: 'Despacho', orgao: '1ª Vara', texto: 'Penhora dos bens de TERCEIRO SIGILOSO.' }] } } }
+  const ctx = montar({ datajud: dj, djen, env: { PUBLICACOES_DJEN: 'ativado' }, fornecedores: { judicial } })
+  const analisar = async autId => { const x = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: autId, fontes: ['judicial'] }); await ctx.servico.aguardarSegundoPlano(); return x }
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const a = await analisar(aut.id)
+  const b = await analisar(aut.id)
+  ctx.servico.decidirIdentidade('op2', b.id, { nota: 'histórico que não pode sumir', decisoes: [{ numero: N(3), decisao: 'titular' }] })
+  ctx.servico.decidirIdentidade('op2', b.id, { nota: 'desfaço', decisoes: [{ numero: N(3), decisao: 'pendente' }] })
+
+  // O diário não leu os processos: descartar exige assumir isso por escrito, e fica na auditoria.
+  const decidir = decisoes => ctx.servico.decidirIdentidade('op2', a.id, { nota: 'Lote', decisoes })
+  assert.throws(() => decidir([{ numero: N(1), decisao: 'homonimo' }]), e => e.codigo === 'conferencia_incompleta')
+  assert.throws(() => decidir([{ numero: N(1), decisao: 'titular', semConferencia: true }]), e => e.codigo === 'dados_invalidos')
+  const depois = decidir([{ numero: N(1), decisao: 'homonimo', semConferencia: true }, { numero: N(2), decisao: 'homonimo', semConferencia: true }])
+  assert.equal(depois.resumo.judicial.quantidade, 1)
+  assert.deepEqual(depois.decisoesIdentidade.at(-1).itens.map(i => i.semConferencia), [true, true])
+  assert.equal(ctx.db.prepare("select count(*) n from auditoria where acao = 'analise.identidade_decidida' and alvo = ? and detalhe like '%semConferencia%'").get(a.id).n, 2)
+  // Na outra análise: uma entrada só para o lote, e as decisões anteriores continuam lá.
+  const outra = ctx.servico.obterAnalise('op1', b.id)
+  assert.deepEqual(outra.decisoesIdentidade.map(d => d.nota), ['histórico que não pode sumir', 'desfaço', 'Lote'])
+  assert.equal(outra.decisoesIdentidade.at(-1).itens.length, 2)
+
+  // Acompanhamento de processo não confirmado: o titular não recebe o texto das publicações (pode ser de homônimo).
+  djenFora = false
+  const [m] = ctx.servico.incluirMonitoramento('op1', aut.id, { numeros: [N(3)] }).incluidos
+  await ctx.servico.verificarMonitoramento('sistema')
+  djen.publicacoesDoProcesso = async () => ({ total: 2, partes: [], advogados: [], chaves: ['p2|2', 'p2|1'], publicacoes: [{ chave: 'p2|2', data: '2026-12-18', documento: 'Decisão', orgao: '1ª Vara', texto: 'Penhora dos bens de TERCEIRO SIGILOSO, RG 12.345.678-9.' }] })
+  ctx.avancarDias(8); await ctx.servico.verificarMonitoramento('sistema')
+  assert.ok(JSON.stringify(ctx.servico.obterMonitorado('op1', m.id).novidades).includes('TERCEIRO SIGILOSO'), 'quem opera vê')
+  let acesso = ctx.servico.dadosDoTitular('admin', { cpf: CPF })
+  assert.equal(acesso.monitorados[0].terceirosOmitidos, true)
+  assert.ok(!JSON.stringify(acesso.monitorados).includes('TERCEIRO SIGILOSO'))
+  assert.equal(acesso.monitorados[0].novidades[0].movimentos[0].nome, 'Decisão', 'a existência da publicação continua visível')
+  // Confirmado na revisão: passa a ir.
+  ctx.servico.decidirIdentidade('op2', b.id, { nota: 'É o titular', decisoes: [{ numero: N(3), decisao: 'titular' }] })
+  acesso = ctx.servico.dadosDoTitular('admin', { cpf: CPF })
+  assert.ok(JSON.stringify(acesso.monitorados).includes('TERCEIRO SIGILOSO'))
+})

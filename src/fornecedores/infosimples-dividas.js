@@ -12,9 +12,13 @@ const { criarCliente, isoDeBr, centavosDe, somaCustos } = require('./infosimples
 
 const texto = v => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 300) : undefined)
 
+const objetos = lista => Array.isArray(lista) && lista.length > 0 && lista.every(d => d && typeof d === 'object' && !Array.isArray(d))
+
 function pgfnDe(r) {
   // 612 = "Nenhum devedor encontrado": resultado válido, não erro.
-  if (r.code === 612 || !r.data.length) return { situacao: 'ok', consta: false }
+  // Só o 612 é "nada consta": 200 sem dados é resposta fora do formato, não negativa.
+  if (r.code === 612) return { situacao: 'ok', consta: false }
+  if (!objetos(r.data)) throw new ErroFonte('resposta_invalida')
   const d = r.data[0]
   const total = centavosDe(d.total_divida)
   return {
@@ -47,7 +51,8 @@ function trabalhistaDe(r) {
 // quantidade de registros e o comprovante; os valores são lidos se vierem em
 // campos de nome previsível, e conferidos no comprovante.
 function estadualRjDe(r) {
-  if (r.code === 612 || !r.data.length) return { situacao: 'ok', consta: false }
+  if (r.code === 612) return { situacao: 'ok', consta: false }
+  if (!objetos(r.data)) throw new ErroFonte('resposta_invalida')
   const valores = r.data.map(d => centavosDe(d?.valor_total ?? d?.valor_atualizado ?? d?.valor)).filter(Number.isSafeInteger)
   return { situacao: 'ok', consta: true, registros: r.data.length, ...(valores.length === r.data.length ? { totalCentavos: valores.reduce((a, b) => a + b, 0) } : {}) }
 }

@@ -1,5 +1,7 @@
 'use strict'
 const crypto = require('node:crypto')
+const fs = require('node:fs')
+const path = require('node:path')
 const { FONTES } = require('./config')
 const { normalizarCpf, mascararCpf } = require('./cpf')
 const { cifrar, decifrar, cifrarJson, decifrarJson, hmacCpf, sha256 } = require('./cripto')
@@ -54,7 +56,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       titular: { cpfMascarado: mascararCpf(dados.cpf), nome: dados.nome },
       finalidade: dados.finalidade,
       processosDeclarados: dados.processosDeclarados ?? [],
-      escopos: JSON.parse(linha.escopos),
+      escopos: jsonOu(linha.escopos, []),
       concedidaEm: linha.concedida_em,
       validaAte: linha.valida_ate,
       termo: { tipo: linha.termo_tipo, sha256: linha.termo_sha256 },
@@ -163,6 +165,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       return n
     })
     if (eliminadas || apagouMonitorados) db.exec('pragma wal_checkpoint(truncate)')
+    if (eliminadas) limparRelatorios()
     return { ...publica(buscarAutorizacao(a.id)), analisesEliminadas: eliminadas }
   }
 
@@ -524,7 +527,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       idOperacao: linha.id_operacao,
       autorizacaoId: linha.autorizacao_id,
       titular: autorizacao.titular,
-      fontesSolicitadas: JSON.parse(linha.fontes),
+      fontesSolicitadas: jsonOu(linha.fontes, []),
       situacao: linha.situacao,
       executadaPor: linha.executada_por,
       criadaEm: new Date(linha.criada_em).toISOString(),
@@ -622,6 +625,9 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     }
   }
 
+  // Coluna em JSON com defeito não derruba a listagem inteira.
+  const jsonOu = (texto, padrao) => { try { return JSON.parse(texto) } catch { return padrao } }
+
   // O que foi conferido mudou: a revisão volta a pendente, guardando a anterior.
   function reabrirRevisao(linhaAnalise, r, operador) {
     if (linhaAnalise.revisao === 'pendente') return r
@@ -653,7 +659,8 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       if (typeof d?.numero !== 'string' || digitos.length < 15 || digitos.length > 25) throw invalido('numero deve ser o número do processo como aparece na análise.', 'numero_invalido')
       if (!['titular', 'homonimo', 'pendente'].includes(d.decisao)) throw invalido('decisao deve ser titular, homonimo ou pendente.')
       if (pedidos.has(digitos)) throw invalido('O mesmo processo aparece mais de uma vez no pedido.', 'numero_repetido')
-      pedidos.set(digitos, d.decisao)
+      if (d.semConferencia !== undefined && (d.semConferencia !== true || d.decisao !== 'homonimo')) throw invalido('semConferencia só aceita true, em decisão "homonimo".')
+      pedidos.set(digitos, { decisao: d.decisao, semConferencia: d.semConferencia === true })
     }
     let descartes = 0
     transacao(db, () => {
@@ -663,7 +670,8 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       const antes = avaliarIdentidades(atual.fontes.judicial.dados.processos, atual.andamentos?.processos, atual.identidades, titular.nomes, titular.declarados)
       const em = new Date(config.agora()).toISOString()
       const itens = []
-      for (const [digitos, decisao] of pedidos) {
+      const outrasAfetadas = new Set()
+      for (const [digitos, { decisao, semConferencia }] of pedidos) {
         const nh = hmacNumero(digitos)
         const doProcesso = atual.fontes.judicial.dados.processos.filter(p => soDigitos(p.numeroCnj) === digitos)
         if (!doProcesso.length) {
@@ -679,7 +687,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
         const numero = doProcesso[0].numeroCnj
         const ident = antes[numero]
         const semDecisao = Object.fromEntries(Object.entries(atual.identidades ?? {}).filter(([n]) => soDigitos(n) !== digitos))
-        let outrasAnalises = 0
+        let outrasAnalises = 0, conferenciaDispensada = false
         if (decisao === 'titular') atual = { ...atual, identidades: { ...semDecisao, [numero]: { decisao: 'titular', por: operador, em } } }
         else if (decisao === 'pendente') {
           if (!ident.sinais.includes('conferido_na_revisao')) throw new ErroServico(409, 'sem_decisao', `O processo ${numero} não tem confirmação manual a desfazer.`)
@@ -693,8 +701,15 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
               : `O processo ${numero} foi confirmado na revisão: desfaça a confirmação (decisao "pendente") antes de descartar.`)
           }
           // A conferência pelo DJEN ainda não leu este processo: o CPF do titular pode estar no texto.
-          if (faltaDjen(Object.entries(atual.andamentos?.processos ?? {}).find(([n]) => soDigitos(n) === digitos)?.[1]) && analisarNumeroCnj(numero).erro === undefined) {
-            throw new ErroServico(409, 'conferencia_incompleta', `A conferência de identidade do processo ${numero} ainda não foi feita (repita a busca de andamentos antes de descartar).`)
+          // Quando ela não pode mais ser feita (autorização encerrada, diário fora), quem decide assume isso por escrito: semConferencia.
+          const faltaConferir = faltaDjen(Object.entries(atual.andamentos?.processos ?? {}).find(([n]) => soDigitos(n) === digitos)?.[1]) && analisarNumeroCnj(numero).erro === undefined
+          if (faltaConferir && !semConferencia) {
+            throw new ErroServico(409, 'conferencia_incompleta', `A conferência de identidade do processo ${numero} ainda não foi feita: repita a busca de andamentos antes de descartar; se ela não puder ser feita, envie semConferencia: true nesta decisão.`)
+          }
+          conferenciaDispensada = faltaConferir
+          // Outra análise do titular ainda em execução pode achar este processo pelo CPF: esperar.
+          if (db.prepare("select 1 from analises where cpf_hmac = ? and id <> ? and situacao = 'executando'").get(linha.cpf_hmac, linha.id)) {
+            throw new ErroServico(409, 'analise_em_execucao', 'Há outra análise deste titular em execução: aguarde o fim dela para descartar um processo.')
           }
           // O descarte vale para o titular inteiro: se em QUALQUER outra análise dele o processo está
           // confirmado (CPF na origem ou no texto, declarado, conferido), nada é descartado.
@@ -714,8 +729,14 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
           for (const { o, r } of outras) {
             let sem = semProcesso(r, digitos)
             if (!sem) continue
-            sem = { ...sem, decisoesIdentidade: [...(sem.decisoesIdentidade ?? []), { em, por: operador, nota: textoNota, itens: [{ decisao: 'homonimo', decididoEmOutraAnalise: true }] }].slice(-50) }
-            sem = reabrirRevisao(o, sem, operador)
+            // Uma entrada por chamada em cada análise afetada, com um item por processo (um lote não empurra o histórico para fora).
+            const historico = sem.decisoesIdentidade ?? []
+            const item = { decisao: 'homonimo', decididoEmOutraAnalise: true }
+            sem = { ...sem, decisoesIdentidade: outrasAfetadas.has(o.id) && historico.length
+              ? [...historico.slice(0, -1), { ...historico.at(-1), itens: [...historico.at(-1).itens, item] }]
+              : [...historico, { em, por: operador, nota: textoNota, itens: [item] }].slice(-50) }
+            outrasAfetadas.add(o.id)
+            sem = reabrirRevisao(db.prepare('select * from analises where id = ?').get(o.id), sem, operador)
             db.prepare('update analises set resultado = ? where id = ?').run(cifrarJson(chaveCifra, comIdentidades(o.id, sem), `analise:${o.id}`), o.id)
             auditar(operador, 'analise.identidade_decidida', o.id, { decisao, processo: nh, decididoNaAnalise: linha.id })
             outrasAnalises++
@@ -727,9 +748,9 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
             auditar(operador, 'monitoramento.encerrado', mon.id, { motivo: 'homonimo' })
           }
         }
-        auditar(operador, 'analise.identidade_decidida', linha.id, { decisao, processo: nh, conclusaoAnterior: ident.conclusao, sinais: ident.sinais, ...(outrasAnalises ? { outrasAnalises } : {}) })
+        auditar(operador, 'analise.identidade_decidida', linha.id, { decisao, processo: nh, conclusaoAnterior: ident.conclusao, sinais: ident.sinais, ...(outrasAnalises ? { outrasAnalises } : {}), ...(conferenciaDispensada ? { semConferencia: true } : {}) })
         // Do homônimo não fica o número; das demais decisões, sim.
-        itens.push({ decisao, conclusaoAnterior: ident.conclusao, ...(decisao === 'homonimo' ? {} : { numero }) })
+        itens.push({ decisao, conclusaoAnterior: ident.conclusao, ...(conferenciaDispensada ? { semConferencia: true } : {}), ...(decisao === 'homonimo' ? {} : { numero }) })
       }
       atual = { ...atual, decisoesIdentidade: [...(atual.decisoesIdentidade ?? []), { em, por: operador, nota: textoNota, itens }].slice(-50) }
       atual = reabrirRevisao(linha, atual, operador)
@@ -761,7 +782,15 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       return [n, { ...resto, ...(resto.identidade ? { identidade } : {}), terceirosOmitidos: true }]
     })) } })
     const analises = db.prepare('select * from analises where cpf_hmac = ? order by criada_em').all(cpfHmac).map(l => semTerceiros(montarAnalise(l, true)))
-    const monitorados = db.prepare('select * from monitorados where cpf_hmac = ? order by criado_em').all(cpfHmac).map(l => montarMonitorado(l, { comEstado: true }))
+    // O mesmo vale para o acompanhamento: texto de publicação só de processo confirmado em alguma análise do titular.
+    const confirmados = new Set(analises.flatMap(a => [
+      ...(a.fontes?.judicial?.dados?.processos ?? []).filter(p => (p.identificadoPor ?? 'cpf') !== 'nome').map(p => soDigitos(p.numeroCnj)),
+      ...Object.entries(a.andamentos?.processos ?? {}).filter(([, v]) => v.identidade?.conclusao === 'confirmado').map(([n]) => soDigitos(n)),
+    ]))
+    const monitorados = db.prepare('select * from monitorados where cpf_hmac = ? order by criado_em').all(cpfHmac).map(l => montarMonitorado(l, { comEstado: true })).map(m => (confirmados.has(soDigitos(m.numeroCnj)) ? m : {
+      ...m, terceirosOmitidos: true,
+      novidades: (m.novidades ?? []).map(n => ({ ...n, movimentos: n.movimentos.map(x => { if (x.tipo !== 'publicacao') return x; const { texto, ...resto } = x; return resto }) })),
+    }))
     auditar(operador, 'titular.acesso', cpfHmac, { autorizacoes: autorizacoes.length, analises: analises.length, monitorados: monitorados.length })
     return { autorizacoes, analises, monitorados }
   }
@@ -777,10 +806,26 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       return { autorizacoes, analises, monitorados }
     })
     db.exec('pragma wal_checkpoint(truncate)')
+    limparRelatorios()
     return { eliminado: true, ...r }
   }
 
   // ---------- manutenção ----------
+
+  // Relatórios salvos em claro por `npm run analisar`: quando a análise deixa de
+  // existir (expurgo, eliminação, revogação com eliminação), o arquivo vai junto.
+  function limparRelatorios() {
+    if (!config.pastaRelatorios) return 0
+    let apagados = 0
+    try {
+      for (const nome of fs.readdirSync(config.pastaRelatorios)) {
+        const m = /^analise-([0-9a-f-]{36})\.html$/i.exec(nome)
+        if (!m || db.prepare('select 1 from analises where id = ?').get(m[1])) continue
+        try { fs.unlinkSync(path.join(config.pastaRelatorios, nome)); apagados++ } catch { /* já removido */ }
+      }
+    } catch { /* pasta ainda não existe */ }
+    return apagados
+  }
 
   function expurgar(operador = 'sistema') {
     const agora = config.agora()
@@ -807,7 +852,8 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       return { analises, autorizacoes, auditoria, monitorados, novidades }
     })
     if (r.analises || r.autorizacoes || r.monitorados || r.novidades) db.exec('pragma wal_checkpoint(truncate)')
-    return r
+    const relatorios = limparRelatorios()
+    return { ...r, ...(relatorios ? { relatorios } : {}) }
   }
 
   // Uma execução derrubada no meio (queda do processo) fica "interrompida" e
@@ -832,7 +878,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const n = Math.min(Math.max(Number(limite) || 200, 1), 1000)
     const linhas = db.prepare('select * from auditoria where em >= ? order by id desc limit ?').all(desde ? Date.parse(desde + 'T00:00:00Z') : 0, n)
     auditar(operador, 'auditoria.consultada')
-    return linhas.map(l => ({ id: l.id, em: new Date(l.em).toISOString(), operador: l.operador, acao: l.acao, alvo: l.alvo, detalhe: l.detalhe ? JSON.parse(l.detalhe) : null }))
+    return linhas.map(l => ({ id: l.id, em: new Date(l.em).toISOString(), operador: l.operador, acao: l.acao, alvo: l.alvo, detalhe: l.detalhe ? jsonOu(l.detalhe, null) : null }))
   }
 
   // ---------- processos (DataJud) ----------

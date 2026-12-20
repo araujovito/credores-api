@@ -51,7 +51,7 @@ function criarCliente(env) {
     const preco = Number.parseFloat(j?.header?.price)
     const custoCentavos = Number.isFinite(preco) ? Math.round(preco * 100) : (j?.header?.billable ? null : 0)
     if (j?.code === 200 || aceitar.includes(j?.code)) return { code: j.code, data: Array.isArray(j.data) ? j.data : [], j, custoCentavos }
-    const erro = new ErroFonte(ERROS[j?.code] || (Number.isInteger(j?.code) ? 'fonte_indisponivel' : 'resposta_invalida'))
+    const erro = new ErroFonte((Object.hasOwn(ERROS, j?.code) && ERROS[j.code]) || (Number.isInteger(j?.code) ? 'fonte_indisponivel' : 'resposta_invalida'))
     if (j?.header?.billable === true) erro.custoCentavos = custoCentavos ?? null
     // Texto da fonte só para diagnóstico em tela; o serviço grava apenas o código.
     erro.detalhe = `${j?.code}: ${Array.isArray(j?.errors) ? j.errors.join('; ') : ''}`.slice(0, 300)

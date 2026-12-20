@@ -150,7 +150,7 @@ test('comando analisar: registra o termo, executa, espera os andamentos e salva 
   let tela = ''
   saida.on('data', d => { tela += d })
   // Respostas na ordem das perguntas; linha vazia aceita o padrão.
-  for (const linha of [termo, 'Marina Exemplo', '529.982.247-25', '1987-05-14', 'Maria Exemplo', 'RJ', 'Análise de crédito do possível credor', 'cadastro,judicial', '', '']) entrada.write(linha + '\n')
+  for (const linha of [termo, 'Marina Exemplo', '529.982.247-25', '1987-05-14', 'Maria Exemplo', 'RJ', 'Análise de crédito do possível credor', 'cadastro,judicial', '', '', '']) entrada.write(linha + '\n')
   try {
     const r = await principal({ env: { CREDORES_URL: base, CREDORES_CHAVE_API: CHAVE_API, CREDORES_OPERADOR: 'ana', CREDORES_ESPERA_MS: '20' }, entrada, saida, pasta })
     const html = fs.readFileSync(r.arquivo, 'utf8')
@@ -160,8 +160,26 @@ test('comando analisar: registra o termo, executa, espera os andamentos e salva 
     assert.ok(!tela.includes(CHAVE_API), 'a chave não é ecoada')
     // Erro do serviço aparece com o código.
     const e2 = new PassThrough()
-    for (const linha of [termo, 'Marina Exemplo', '111.111.111-11', '', '', '', 'x', 'judicial', '', '']) e2.write(linha + '\n')
+    for (const linha of [termo, 'Marina Exemplo', '111.111.111-11', '', '', '', 'x', 'judicial', '', '', '']) e2.write(linha + '\n')
     await assert.rejects(principal({ env: { CREDORES_URL: base, CREDORES_CHAVE_API: CHAVE_API, CREDORES_OPERADOR: 'ana' }, entrada: e2, saida: new PassThrough(), pasta }), /400 cpf_invalido/)
+    // O relatório em claro some quando a análise deixa de existir; arquivo de outro tipo na pasta não é tocado.
+    config.pastaRelatorios = pasta
+    servico.eliminarTitular('admin', { cpf: '529.982.247-25' })
+    assert.ok(!fs.existsSync(r.arquivo), 'eliminação do titular apaga o relatório salvo')
+    assert.ok(fs.existsSync(termo))
+    // Retomada: com a autorização e o idOperacao de uma execução anterior, nada é perguntado e não nasce outra autorização.
+    const aut = servico.registrarAutorizacao('ana', require('./ajuda').autorizacaoValida())
+    const idOperacao = 'retomada-0001'
+    const env2 = { CREDORES_URL: base, CREDORES_CHAVE_API: CHAVE_API, CREDORES_OPERADOR: 'ana', CREDORES_ESPERA_MS: '20', CREDORES_AUTORIZACAO_ID: aut.id, CREDORES_ID_OPERACAO: idOperacao }
+    const fechada = () => { const p = new PassThrough(); p.end(); return p }
+    const r1 = await principal({ env: env2, entrada: fechada(), saida: new PassThrough(), pasta })
+    const r2 = await principal({ env: env2, entrada: fechada(), saida: new PassThrough(), pasta })
+    assert.equal(r1.analiseId, r2.analiseId, 'o mesmo idOperacao devolve a mesma análise')
+    // Endereço fora da máquina sem HTTPS, serviço fora do ar e termo que não é arquivo: erro antes de qualquer envio.
+    await assert.rejects(principal({ env: { CREDORES_URL: 'http://exemplo.invalid', CREDORES_CHAVE_API: CHAVE_API, CREDORES_OPERADOR: 'ana' }, entrada: fechada(), saida: new PassThrough(), pasta }), /HTTPS/)
+    await assert.rejects(principal({ env: { CREDORES_URL: 'http://127.0.0.1:9', CREDORES_CHAVE_API: CHAVE_API, CREDORES_OPERADOR: 'ana' }, entrada: fechada(), saida: new PassThrough(), pasta }), /fora do ar/)
+    const e3 = new PassThrough(); e3.end(pasta + '\n')
+    await assert.rejects(principal({ env: { CREDORES_URL: base, CREDORES_CHAVE_API: CHAVE_API, CREDORES_OPERADOR: 'ana' }, entrada: e3, saida: new PassThrough(), pasta }), /Termo não encontrado/)
   } finally {
     await servico.aguardarSegundoPlano()
     await fechar(servidor)

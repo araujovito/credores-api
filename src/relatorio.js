@@ -113,7 +113,7 @@ ${alertasHtml}
 ${a.revisao?.nota ? `<p><strong>Nota da revisão:</strong> ${esc(a.revisao.nota)}</p>` : ''}
 
 ${(a.decisoesIdentidade ?? []).length ? `<h2>Decisões de identidade</h2><ul class="alertas">${a.decisoesIdentidade.map(d => `<li>${data(d.em)} — ${esc(d.por)}: ${(d.itens ?? []).map(i => esc({ titular: 'confirmou', homonimo: 'descartou como homônimo', pendente: 'desfez a confirmação de', descarte_desfeito: 'desfez um descarte' }[i.decisao] ?? i.decisao) + (i.numero ? ` ${esc(i.numero)}` : '')).join('; ')}. <em>${esc(d.nota)}</em></li>`).join('')}</ul>` : ''}
-${a.revisaoAnterior ? `<p class="meta">A revisão anterior (${esc(a.revisaoAnterior.situacao)}, por ${esc(a.revisaoAnterior.por)} em ${data(a.revisaoAnterior.em)}) foi reaberta por uma decisão de identidade posterior.</p>` : ''}
+${a.revisaoAnterior && a.revisao?.situacao === 'pendente' ? `<p class="meta">A revisão anterior (${esc(a.revisaoAnterior.situacao)}, por ${esc(a.revisaoAnterior.por)} em ${data(a.revisaoAnterior.em)}) foi reaberta por uma decisão de identidade posterior.</p>` : ''}
 
 ${fontes ? `<h2>Fontes consultadas</h2><table>${fontes}</table>` : ''}
 

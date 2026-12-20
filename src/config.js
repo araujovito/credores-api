@@ -62,6 +62,8 @@ function carregarConfig(env = process.env) {
     porta: inteiro(env, 'PORTA', 8080, 0, 65535),
     // Caminho relativo vale a partir da raiz do projeto, não de onde o comando foi chamado.
     banco: env.BANCO === ':memory:' ? ':memory:' : path.resolve(path.join(__dirname, '..'), env.BANCO || 'dados/credores.db'),
+    // Onde `npm run analisar` salva relatórios em claro; o serviço apaga os de análises que já não existem.
+    pastaRelatorios: env.RELATORIOS_DIR ? path.resolve(path.join(__dirname, '..'), env.RELATORIOS_DIR) : env.BANCO === ':memory:' ? null : path.join(path.dirname(path.resolve(path.join(__dirname, '..'), env.BANCO || 'dados/credores.db')), 'relatorios'),
     chaveCifra: chave32(env, 'CHAVE_CIFRA'),
     chaveHmac: chave32(env, 'CHAVE_HMAC'),
     chavesApi: chavesApi(env),
