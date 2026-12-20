@@ -246,3 +246,16 @@ test('resumo do processo: quem está de cada lado, situação e desfecho estimad
   assert.equal(vazio.desfecho, undefined)
   assert.equal(vazio.texto, 'Processo (TRF2). O titular aparece como "Não informado".')
 })
+
+test('contrato: campos opcionais com tipo errado são recusados; o relatório não quebra com objeto no lugar de texto', () => {
+  const { validarResposta } = require('../src/fornecedores/contrato')
+  const recusa = (fonte, dados) => assert.throws(() => validarResposta(fonte, { dados }, 1e6), e => e.codigo === 'resposta_invalida', JSON.stringify(dados))
+  const ruim = { toString: null }
+  recusa('cadastro', { nome: 'Marina Exemplo', nascimento: '1990-01-01', situacao: 'Regular', anoObito: ruim })
+  recusa('financeiro', { registros: [{ credor: 'Banco Um', data: '2025-01-01', valorCentavos: 100, tipo: ruim }] })
+  recusa('judicial', { completo: true, processos: [], cobertura: [{ tribunal: 'TCU', meio: 'certidao', situacao: 'ok', certidao: { consta: true, listas: 'inabilitados' } }] })
+  recusa('judicial', { completo: true, processos: [], cobertura: [{ tribunal: 'TJRJ', meio: 'cpf', situacao: 'ok', quantidade: ruim }] })
+  const { relatorioHtml } = require('../src/relatorio')
+  const html = relatorioHtml({ id: 'x', situacao: 'concluida', fontes: { financeiro: { situacao: 'ok', dados: { registros: [{ credor: 'Banco <b>', data: '2025-01-01', valorCentavos: 100, tipo: ruim }] } } }, resumo: {}, alertas: [] })
+  assert.ok(html.includes('Banco &lt;b&gt;'))
+})

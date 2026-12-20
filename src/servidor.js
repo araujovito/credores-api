@@ -47,8 +47,11 @@ const arquivo = doc => ({ arquivo: doc })
 
 function responderJson(res, status, corpo) {
   const dados = JSON.stringify(corpo)
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(dados) })
-  res.end(dados)
+  // Erro respondido antes de o corpo do pedido terminar (sem chave, corpo grande): a conexão é fechada
+  // depois da resposta, em vez de ficar aberta recebendo o resto.
+  const fechar = status >= 400 && res.req && !res.req.complete
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(dados), ...(fechar ? { connection: 'close' } : {}) })
+  res.end(dados, fechar ? () => res.req.destroy() : undefined)
 }
 
 function lerCorpo(req, limite) {
@@ -59,13 +62,13 @@ function lerCorpo(req, limite) {
     if (semCorpo && !tipo) return ok({})
     if (tipo !== 'application/json') return falhar(new ErroServico(415, 'tipo_nao_suportado', 'Envie Content-Type: application/json.'))
     const grande = () => new ErroServico(413, 'corpo_grande', 'Corpo da requisição acima do limite.')
-    if (Number(req.headers['content-length']) > limite * 4) { req.destroy(); return falhar(grande()) }
+    if (Number(req.headers['content-length']) > limite * 4) return falhar(grande())
     const partes = []
     let tamanho = 0
     req.on('data', parte => {
       tamanho += parte.length
       if (tamanho <= limite) partes.push(parte)
-      else if (tamanho > limite * 4) { req.destroy(); falhar(grande()) } // descarta o excesso; corta só abuso evidente
+      else if (tamanho > limite * 4) { req.pause(); falhar(grande()) } // descarta o excesso; corta só abuso evidente
     })
     req.on('end', () => {
       if (tamanho > limite) return falhar(grande())

@@ -39,11 +39,11 @@ const texto = v => typeof v === 'string' && v.trim().length > 0 && v.length <= 5
 const opcional = (v, f) => v === undefined || v === null || f(v)
 
 const VALIDADORES = {
-  cadastro: d => texto(d.nome) && data(d.nascimento) && texto(d.situacao),
+  cadastro: d => texto(d.nome) && data(d.nascimento) && texto(d.situacao) && opcional(d.anoObito, v => Number.isInteger(v) || texto(v)),
   criminal: d => ['nada_consta', 'consta', 'nao_emitida'].includes(d.resultado) && texto(d.abrangencia) && data(d.emitidaEm) &&
     opcional(d.codigoValidacao, texto) && opcional(d.validaAte, data),
   financeiro: d => Array.isArray(d.registros) && d.registros.length <= 1000 && d.registros.every(r =>
-    opcional(r.id, texto) && texto(r.credor) && data(r.data) &&
+    opcional(r.id, texto) && opcional(r.tipo, texto) && texto(r.credor) && data(r.data) &&
     (r.valorCentavos === null || (Number.isSafeInteger(r.valorCentavos) && r.valorCentavos >= 0))),
   judicial: d => typeof d.completo === 'boolean' && Array.isArray(d.processos) && d.processos.length <= 5000 && d.processos.every(p =>
     texto(p.numeroCnj) && texto(p.polo) && opcional(p.classe, texto) && opcional(p.situacao, texto) && opcional(p.parteNome, texto) &&
@@ -51,13 +51,14 @@ const VALIDADORES = {
     opcional(d.cobertura, c => Array.isArray(c) && c.length <= 50 && c.every(x =>
       texto(x?.tribunal) && ['cpf', 'nome', 'certidao'].includes(x.meio) &&
       ((x.situacao === 'falha' && texto(x.erro)) || x.situacao === 'ok') &&
-      opcional(x.certidao, ce => typeof ce.consta === 'boolean'))),
+      opcional(x.quantidade, Number.isInteger) &&
+      opcional(x.certidao, ce => typeof ce.consta === 'boolean' && opcional(ce.listas, l => Array.isArray(l) && l.length <= 10 && l.every(texto)) && opcional(ce.listasNaoConsultadas, Number.isInteger)))),
   dividas: d => ['pgfn', 'trabalhista'].every(k => d[k] && (
     (d[k].situacao === 'falha' && texto(d[k].erro)) ||
     (d[k].situacao === 'ok' && typeof d[k].consta === 'boolean'))) &&
     (d.pgfn.totalCentavos === undefined || d.pgfn.totalCentavos === null || Number.isSafeInteger(d.pgfn.totalCentavos)) &&
     (d.trabalhista.situacao !== 'ok' || (Number.isInteger(d.trabalhista.totalProcessos) && Array.isArray(d.trabalhista.processos))) &&
-    opcional(d.estadualRj, e => (e.situacao === 'falha' && texto(e.erro)) || (e.situacao === 'ok' && typeof e.consta === 'boolean')),
+    opcional(d.estadualRj, e => (e.situacao === 'falha' && texto(e.erro)) || (e.situacao === 'ok' && typeof e.consta === 'boolean' && opcional(e.registros, Number.isInteger))),
 }
 
 function validarResposta(fonte, resposta, limiteDocumentoBytes) {

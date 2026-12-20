@@ -4,7 +4,7 @@
 // terceiros (tribunais, diário, operadores) e passa por esc(); a página não
 // carrega nada de fora e não tem script.
 
-const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+const esc = v => (['string', 'number', 'boolean'].includes(typeof v) ? String(v) : '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 const data = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : '—')
 
 const FONTES = { cadastro: 'Cadastro (CPF)', criminal: 'Certidão criminal', financeiro: 'Negativações', judicial: 'Processos judiciais', dividas: 'Dívidas (União e trabalhistas)' }

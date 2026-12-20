@@ -218,3 +218,34 @@ test('servidor: alvo de requisição malformado responde 400 e não derruba o pr
     assert.equal((await fetch(`${base.origin}/saude`)).status, 200, 'o servidor continua de pé')
   } finally { await fechar(servidor) }
 })
+
+test('HTTP: erro respondido antes do fim do corpo fecha a conexão; excesso evidente recebe 413 antes do corte', async () => {
+  const net = require('node:net')
+  const { servico, config } = montar({ fornecedores: {} })
+  const servidor = criarServidor({ servico, config })
+  const base = await ouvir(servidor)
+  const porta = Number(new URL(base).port)
+  const cru = (cabecalho, enviar) => new Promise(ok => {
+    const s = net.connect(porta, '127.0.0.1')
+    let recebido = ''
+    const inicio = Date.now()
+    s.on('data', d => { recebido += d })
+    s.on('error', () => {})
+    s.on('close', () => ok({ recebido, ms: Date.now() - inicio }))
+    s.write(cabecalho)
+    enviar?.(s)
+    setTimeout(() => s.destroy(), 3000).unref()
+  })
+  try {
+    // Sem chave, corpo em partes que nunca termina: 401 e a conexão é fechada pelo servidor.
+    const semChave = await cru('POST /v1/analises HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n{"a":\r\n')
+    assert.match(semChave.recebido, /^HTTP\/1\.1 401 /)
+    assert.match(semChave.recebido, /connection: close/i)
+    assert.ok(semChave.ms < 2000, 'fechou sem esperar o resto do corpo')
+    // Com chave, corpo declarado muito acima do limite: a resposta 413 chega antes do corte.
+    const grande = await cru(`POST /v1/analises HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${CHAVE_API}\r\nX-Operador: op1\r\nContent-Type: application/json\r\nContent-Length: 50000000\r\n\r\n{"a":"`)
+    assert.match(grande.recebido, /^HTTP\/1\.1 413 /)
+    assert.ok(grande.ms < 2000)
+    assert.equal((await fetch(`${base}/saude`)).status, 200)
+  } finally { await fechar(servidor) }
+})
