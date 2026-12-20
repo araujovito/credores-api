@@ -57,6 +57,7 @@ function iniciar(env = process.env) {
   const encerrar = () => {
     clearInterval(expurgoHorario)
     if (monitoramentoHorario) clearInterval(monitoramentoHorario)
+    servico.encerrar()
     servidor.close(() => { db.close(); process.exit(0) })
     setTimeout(() => process.exit(1), 10_000).unref()
   }

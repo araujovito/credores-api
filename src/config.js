@@ -19,8 +19,9 @@ function avisoDe(env) {
   let u
   try { u = new URL(env.AVISO_URL) } catch { throw new ErroConfig('AVISO_URL não é uma URL válida') }
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)
+  if (u.username || u.password || u.hash) throw new ErroConfig('AVISO_URL não aceita usuário, senha nem fragmento')
   if (u.protocol !== 'https:' && !(local && u.protocol === 'http:')) throw new ErroConfig('AVISO_URL precisa usar HTTPS (HTTP só para a própria máquina)')
-  if (!/^.{32,}$/.test(env.AVISO_SEGREDO || '')) throw new ErroConfig('AVISO_SEGREDO é obrigatório com AVISO_URL (32 caracteres ou mais): assina o aviso')
+  if (!/^\S{32,}$/.test(env.AVISO_SEGREDO || '')) throw new ErroConfig('AVISO_SEGREDO é obrigatório com AVISO_URL (32 caracteres ou mais): assina o aviso')
   return { url: u.href, segredo: env.AVISO_SEGREDO }
 }
 

@@ -187,7 +187,7 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 - Monitoramento com publicações: a publicação é reconhecida pelo identificador do diário (correção de texto ou mudança de `PUBLICACOES_MAX_*` não gera novidade). Novas além das que têm texto guardado aparecem como um item "Outras publicações". Falha do diário não derruba a verificação, mas fica em `ultimoErro` (`publicacoes:<código>`) e no contador `falhasPublicacoes` do ciclo. No acesso do titular (`POST /v1/titulares/acesso`), o texto das publicações só vai para processo confirmado; nos demais, `terceirosOmitidos: true`. Se o diário for suspenso no ciclo (limite ou três erros), os itens não consultados voltam à fila em 6 horas e são contados em `publicacoesNaoConsultadas`. Um acompanhamento gravado por versão anterior à chave estável usa a primeira leitura como linha de base das publicações.
 - Relatórios salvos por `npm run analisar` (pasta `relatorios` ao lado do banco, ou `RELATORIOS_DIR`; o comando e o serviço usam a mesma regra) são apagados pelo serviço quando a análise é eliminada ou expira.
 - Alvo de requisição malformado: 400 `url_invalida`.
-- Quando os andamentos ficam `parcial` (DataJud ou diário falharam), o serviço tenta de novo sozinho depois de `ANDAMENTOS_REPETIR_APOS_MS` (padrão 3 minutos), até `ANDAMENTOS_REPETICOES` vezes (padrão 2; 0 desliga). `POST …/andamentos` continua disponível para repetir à mão.
+- Quando os andamentos ficam `parcial` (DataJud ou diário falharam), o serviço tenta de novo sozinho depois de `ANDAMENTOS_REPETIR_APOS_MS` (padrão 3 minutos), até `ANDAMENTOS_REPETICOES` vezes (padrão 2; 0 desliga). `POST …/andamentos` continua disponível para repetir à mão. A repetição automática refaz só o que falhou: o que ficou fora de `ANDAMENTOS_MAX_POR_ANALISE` continua dependendo do pedido manual. Ela não sobrevive a reinício do serviço.
 - A repetição de andamentos consulta primeiro quem nunca foi consultado e encerra a rodada depois de três erros seguidos da mesma fonte.
 
 **Resumo de cada processo** — em `andamentos.processos[numero].resumo`
@@ -345,6 +345,7 @@ Com `MONITORAMENTO=ativado`, o próprio serviço roda esse ciclo a cada hora, em
 { "evento": "monitoramento.novidade", "em": "2026-12-20T18:00:00.000Z", "itens": [ { "monitoradoId": "…", "autorizacaoId": "…", "novos": 2 } ] }
 ```
 
+- O corpo traz também um `id` aleatório por aviso, para quem recebe descartar repetição.
 - Só identificadores: nada de CPF, nome, número de processo ou texto. O conteúdo é buscado depois em `GET /v1/monitoramento/{id}`, com a chave de API.
 - Assinatura: cabeçalho `X-Credores-Assinatura` = HMAC-SHA256, em hexadecimal, de `"<X-Credores-Instante>.<corpo>"` com `AVISO_SEGREDO`. Quem recebe confere a assinatura e recusa instante antigo.
 - Uma tentativa, com limite de 10 s; a falha aparece em `aviso` na resposta da verificação (`entregue`, `http_500`, `tempo_esgotado`, `falha_rede`) e nas métricas (fonte `aviso`). O aviso é conveniência: a lista do monitoramento continua sendo a fonte.

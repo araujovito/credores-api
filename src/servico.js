@@ -511,8 +511,12 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   // Uma tarefa por análise: a trava e o "pendente" valem só para a própria análise.
   const andamentosEmCurso = new Map()
 
-  const repeticoesDeAndamentos = new Map(), esperas = new Set()
-  function iniciarAndamentos(id) {
+  // Repetição automática: uma espera por análise; só refaz o que FALHOU (o que ficou fora do teto por rodada
+  // não é buscado sozinho), nunca dispara com outra tarefa da mesma análise em curso e é cancelada pelo pedido manual.
+  const repeticoesDeAndamentos = new Map(), esperas = new Map()
+  const cancelarEspera = id => { clearTimeout(esperas.get(id)); esperas.delete(id) }
+  function encerrar() { for (const id of [...esperas.keys()]) cancelarEspera(id); repeticoesDeAndamentos.clear() }
+  function iniciarAndamentos(id, { soFalhas = false } = {}) {
     if (!datajud || !config.andamentosMaxPorAnalise) return null
     const linha = db.prepare('select resultado, autorizacao_id from analises where id = ?').get(id)
     if (!linha || !autorizacaoPermiteJudicial(linha.autorizacao_id)) return null
@@ -526,7 +530,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const anteriores = r.andamentos?.processos ?? {}
     const faltaDatajud = c => !anteriores[c.formatado] || anteriores[c.formatado].situacao === 'falha'
     // Quem nunca foi consultado vem antes de quem já falhou: falha persistente não segura a fila.
-    const alvo = numeros.filter(c => faltaDatajud(c) || faltaDjen(anteriores[c.formatado])).sort((a, b) => Number(Boolean(anteriores[a.formatado])) - Number(Boolean(anteriores[b.formatado]))).slice(0, config.andamentosMaxPorAnalise)
+    const alvo = numeros.filter(c => (!soFalhas || anteriores[c.formatado]) && (faltaDatajud(c) || faltaDjen(anteriores[c.formatado]))).sort((a, b) => Number(Boolean(anteriores[a.formatado])) - Number(Boolean(anteriores[b.formatado]))).slice(0, config.andamentosMaxPorAnalise)
     if (!alvo.length) return null
     const formatados = numeros.map(c => c.formatado)
     const fechar = (feitos, situacao) => ({
@@ -584,10 +588,17 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       gravarAndamentos(id, final)
       // Ficou faltando algo (falha ou limite da fonte): nova tentativa sozinha, poucas vezes e com espera.
       const feitas = repeticoesDeAndamentos.get(id) ?? 0
-      if (final.situacao === 'parcial' && feitas < config.andamentosRepeticoes) {
+      const houveFalha = Object.values(final.processos ?? {}).some(v => v.situacao === 'falha' || v.erroPublicacoes)
+      if (houveFalha && feitas < config.andamentosRepeticoes) {
         repeticoesDeAndamentos.set(id, feitas + 1)
-        const espera = setTimeout(() => { esperas.delete(espera); try { iniciarAndamentos(id) } catch { /* banco fechado ou análise eliminada */ } }, config.andamentosRepetirAposMs)
-        espera.unref(); esperas.add(espera)
+        cancelarEspera(id)
+        const espera = setTimeout(() => {
+          esperas.delete(id)
+          let tarefa = null
+          try { if (!andamentosEmCurso.has(id)) tarefa = iniciarAndamentos(id, { soFalhas: true }) } catch { /* banco fechado ou análise eliminada */ }
+          if (!tarefa && !andamentosEmCurso.has(id)) repeticoesDeAndamentos.delete(id)
+        }, config.andamentosRepetirAposMs)
+        espera.unref(); esperas.set(id, espera)
       } else repeticoesDeAndamentos.delete(id)
     }).catch(() => {
       try { gravarAndamentos(id, fechar(feitos, 'parcial')) } catch { /* banco fechado */ }
@@ -606,6 +617,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     exigirAutorizacaoJudicial(linha.autorizacao_id)
     if (andamentosEmCurso.has(linha.id)) throw new ErroServico(409, 'em_andamento', 'A busca de andamentos desta análise ainda está em execução.')
     auditar(operador, 'analise.andamentos_solicitados', linha.id)
+    cancelarEspera(linha.id)
     if (!iniciarAndamentos(linha.id)) throw new ErroServico(409, 'sem_processos', 'A análise não tem processos a consultar (nenhum processo, ou todos já consultados).')
     return obterAnalise(operador, linha.id, { auditarLeitura: false })
   }
@@ -1181,7 +1193,8 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   async function avisar(evento, dados) {
     if (!config.aviso) return null
     const instante = String(config.agora())
-    const corpo = JSON.stringify({ evento, em: new Date(config.agora()).toISOString(), ...dados })
+    // id: para quem recebe descartar repetição sem guardar o corpo.
+    const corpo = JSON.stringify({ id: crypto.randomUUID(), evento, em: new Date(config.agora()).toISOString(), ...dados })
     const assinatura = crypto.createHmac('sha256', config.aviso.segredo).update(`${instante}.${corpo}`).digest('hex')
     const inicio = Date.now()
     let situacao = 'entregue'
@@ -1191,8 +1204,10 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       try { await r.body?.cancel() } catch { /* sem corpo */ }
       if (!r.ok) situacao = `http_${r.status}`
     } catch (e) { situacao = e?.name === 'TimeoutError' ? 'tempo_esgotado' : 'falha_rede' }
-    db.prepare('insert into chamadas_fornecedor (em, fonte, fornecedor, situacao, codigo_erro, duracao_ms, custo_centavos) values (?, ?, ?, ?, ?, ?, ?)')
-      .run(config.agora(), 'aviso', 'sistema-de-origem', situacao === 'entregue' ? 'ok' : 'falha', situacao === 'entregue' ? null : situacao, Date.now() - inicio, 0)
+    try {
+      db.prepare('insert into chamadas_fornecedor (em, fonte, fornecedor, situacao, codigo_erro, duracao_ms, custo_centavos) values (?, ?, ?, ?, ?, ?, ?)')
+        .run(config.agora(), 'aviso', 'sistema-de-origem', situacao === 'entregue' ? 'ok' : 'falha', situacao === 'entregue' ? null : situacao, Date.now() - inicio, 0)
+    } catch { /* banco fechado no encerramento: a verificação já foi gravada */ }
     return situacao
   }
 
@@ -1334,7 +1349,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     executarAnalise, obterAnalise, listarAnalises, obterDocumento, revisarAnalise, decidirIdentidade,
     dadosDoTitular, eliminarTitular, expurgar, recuperarInterrompidas, metricas, listarAuditoria, situacaoFontes,
     consultarProcesso,
-    atualizarAndamentos, aguardarSegundoPlano,
+    atualizarAndamentos, aguardarSegundoPlano, encerrar,
     incluirMonitoramento, listarMonitoramento, obterMonitorado, encerrarMonitorado, verificarMonitoramento,
   }
 }

@@ -809,3 +809,32 @@ test('panorama: conta processos e não linhas; identidade a conferir vale sem an
   // No acesso do titular, havendo processo não confirmado, o panorama não vai.
   assert.equal(ctx.servico.dadosDoTitular('admin', { cpf: CPF }).analises[0].resumo.judicial.panorama, undefined)
 })
+
+test('andamentos: a repetição automática não busca o que ficou fora do teto nem atropela o pedido manual', async () => {
+  const dj = datajudFalso()
+  const N = i => cnj(String(5006000 + i), '2025', '8', '19', '0001')
+  const lista = [1, 2, 3, 4, 5, 6].map(i => ({ numeroCnj: N(i), polo: 'Réu', situacao: 'Ativo', identificadoPor: 'cpf' }))
+  const judicial = { nome: 'fixo', consultar: async () => ({ dados: { completo: true, processos: lista }, custoCentavos: 0 }) }
+  const original = dj.consultar
+  let chamadas = 0, falhar = false
+  dj.consultar = async n => { chamadas++; if (falhar) throw new ErroFonte('http_504'); return original(n) }
+  const ctx = montar({ datajud: dj, env: { ANDAMENTOS_MAX_POR_ANALISE: '2', ANDAMENTOS_REPETIR_APOS_MS: '20', ANDAMENTOS_REPETICOES: '2' }, fornecedores: { judicial } })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const esperar = async () => { for (let i = 0; i < 12; i++) { await new Promise(r => setTimeout(r, 30)); await ctx.servico.aguardarSegundoPlano() } }
+  const a = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  await esperar()
+  assert.equal(chamadas, 2, 'sem falha, o teto por rodada vale: nada é repetido sozinho')
+  assert.equal(ctx.servico.obterAnalise('op1', a.id).andamentos.resumo.naoConsultados, 4)
+  // Com falha: a repetição refaz só os dois que falharam; o pedido manual cancela a espera pendente.
+  falhar = true; chamadas = 0
+  const b = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] })
+  await ctx.servico.aguardarSegundoPlano()
+  falhar = false
+  ctx.servico.atualizarAndamentos('op1', b.id)
+  await esperar()
+  const fim = ctx.servico.obterAnalise('op1', b.id).andamentos
+  assert.equal(fim.resumo.falhas, 0, 'a consulta manual bem-sucedida não foi sobrescrita')
+  assert.equal(chamadas, 6, 'duas que falharam, duas do pedido manual (nunca consultados primeiro) e a repetição só das duas que tinham falhado')
+  assert.equal(fim.resumo.naoConsultados, 2, 'o que ficou fora do teto não foi buscado sozinho')
+  ctx.servico.encerrar()
+})
