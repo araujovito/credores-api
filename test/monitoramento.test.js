@@ -758,3 +758,14 @@ test('andamentos: o que falhou é tentado de novo sozinho, um número limitado d
   assert.equal(ctx.servico.obterAnalise('op1', b.id).andamentos.situacao, 'parcial')
   assert.equal(chamadas, 3, 'a primeira e duas repetições')
 })
+
+test('monitoramento: pedido malformado não trava as verificações seguintes', async () => {
+  const dj = datajudFalso()
+  dj.movimentos.set(POR_CPF, [mov('2025-01-10T10:00:00.000Z', 'Distribuição')])
+  const ctx = montar({ datajud: dj, fornecedores: {} })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  ctx.servico.incluirMonitoramento('op1', aut.id, { numeros: [POR_CPF] })
+  const v = await ctx.servico.verificarMonitoramento('sistema', { limite: { toString: 1 } })
+  assert.equal(v.verificados, 1)
+  assert.equal((await ctx.servico.verificarMonitoramento('sistema')).verificados, 0)
+})

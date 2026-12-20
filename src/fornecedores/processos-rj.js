@@ -82,6 +82,7 @@ function listaConfigurada(valor, padrao) {
 
 function criar({ env }) {
   const porCpf = listaConfigurada(env.PROCESSOS_RJ_CPF, ['TJRJ', 'TRF2', 'TRT1'])
+  const baseTcu = porCpf.includes('TCU') ? exigirUrlSegura(env.TCU_URL || 'https://certidoes.apps.tcu.gov.br', 'TCU_URL') : null
   for (const t of porCpf) if (!SERVICOS_CPF[t] && !['TRT1', 'CNIA', 'TCU'].includes(t)) throw new Error(`PROCESSOS_RJ_CPF: tribunal sem serviço por CPF: ${t}`)
   const porNome = exigirTribunaisPermitidos(listaConfigurada(env.PROCESSOS_RJ_DJEN, []))
   if (porNome.includes('BRASIL') && porNome.length > 1) throw new Error('PROCESSOS_RJ_DJEN: BRASIL já cobre todos os tribunais; use sozinho')
@@ -136,16 +137,22 @@ function criar({ env }) {
   // devolve a LISTA INTEIRA quando o filtro não é reconhecido: por isso cada
   // registro devolvido precisa ser do CPF pedido, senão a resposta é recusada
   // (nunca vira "consta"). O serviço aceita o CPF com ou sem pontuação (conferido).
-  const baseTcu = exigirUrlSegura(env.TCU_URL || 'https://certidoes.apps.tcu.gov.br', 'TCU_URL')
+
   async function certidaoTcu(cpf, signal) {
     if (!/^\d{11}$/.test(cpf)) throw new ErroFonte('resposta_invalida')
-    const listas = await Promise.all(Object.entries(LISTAS_TCU).map(async ([nome, caminho]) => {
-      const j = await requisitarJson(new URL(`/api/publico/${caminho}`, baseTcu), { metodo: 'POST', corpo: { cpf }, cabecalhos: { 'user-agent': 'credores-api/1.0' }, signal })
-      if (!Array.isArray(j) || j.some(x => String(x?.numeroRegistro ?? '').replace(/\D/g, '') !== cpf)) throw new ErroFonte('resposta_invalida')
+    // As quatro listas são independentes: a falha de uma não apaga o registro achado em outra.
+    const respostas = await Promise.allSettled(Object.entries(LISTAS_TCU).map(async ([nome, caminho]) => {
+      // A lista filtrada por CPF é pequena; resposta grande é a lista inteira (filtro ignorado) e é recusada cedo.
+      const j = await requisitarJson(new URL(`/api/publico/${caminho}`, baseTcu), { metodo: 'POST', corpo: { cpf }, cabecalhos: { 'user-agent': 'credores-api/1.0' }, signal, limiteBytes: 512 * 1024 })
+      if (!Array.isArray(j) || j.some(x => String(x?.numeroRegistro ?? '').replace(/\D/g, '').padStart(11, '0') !== cpf)) throw new ErroFonte('resposta_invalida')
       return [nome, j.length]
     }))
+    const listas = respostas.filter(x => x.status === 'fulfilled').map(x => x.value)
+    const falhas = respostas.filter(x => x.status === 'rejected')
     const comRegistro = listas.filter(([, n]) => n > 0)
-    return { certidao: { consta: comRegistro.length > 0, ...(comRegistro.length ? { listas: comRegistro.map(([nome]) => nome) } : {}) }, quantidade: comRegistro.reduce((s, [, n]) => s + n, 0), documentos: [], custoCentavos: 0 }
+    // Nenhum registro e alguma lista sem resposta: não dá para dizer "nada consta".
+    if (falhas.length && !comRegistro.length) throw falhas[0].reason
+    return { certidao: { consta: comRegistro.length > 0, ...(comRegistro.length ? { listas: comRegistro.map(([nome]) => nome) } : {}), ...(falhas.length ? { listasNaoConsultadas: falhas.length } : {}) }, quantidade: comRegistro.reduce((s, [, n]) => s + n, 0), documentos: [], custoCentavos: 0 }
   }
   const certidoes = { TRT1: certidaoTrt1, CNIA: certidaoCnia, TCU: certidaoTcu }
 

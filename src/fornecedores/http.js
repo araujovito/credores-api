@@ -55,16 +55,18 @@ async function lerCorpoLimitado(r, limiteBytes, erro) {
   return Buffer.concat(partes)
 }
 
-async function lerJson(r) {
+async function lerJson(r, { limiteBytes = LIMITE_JSON_BYTES, signal } = {}) {
   let texto
-  try { texto = (await lerCorpoLimitado(r, LIMITE_JSON_BYTES, 'resposta_invalida')).toString('utf8') } catch (e) {
+  try { texto = (await lerCorpoLimitado(r, limiteBytes, 'resposta_invalida')).toString('utf8') } catch (e) {
+    // Corpo que não termina até o limite de tempo é tempo esgotado, não resposta inválida.
+    if (signal?.aborted) throw new ErroFonte('tempo_esgotado')
     throw e instanceof ErroFonte ? e : new ErroFonte('resposta_invalida')
   }
   try { return JSON.parse(texto) } catch { throw new ErroFonte('resposta_invalida') }
 }
 
 async function requisitarJson(url, opcoes) {
-  return lerJson(await requisitar(url, opcoes))
+  return lerJson(await requisitar(url, opcoes), { limiteBytes: opcoes?.limiteBytes, signal: opcoes?.signal })
 }
 
 async function requisitarBinario(url, opcoes, limiteBytes) {

@@ -434,3 +434,31 @@ test('publicações do processo: o desfecho é procurado em todas as lidas, não
     assert.equal(resumirProcessoEmTexto({ numeroCnj: N, polo: 'Réu' }, { desfechoLido: { tipo: 'constructor' } }, []).desfecho, undefined)
   } finally { await fechar(s) }
 })
+
+test('RJ: uma lista do TCU fora do ar não apaga o registro achado em outra; sem registro, não vira "nada consta"', async () => {
+  let fora = 'responsaveis-fins-eleitorais', consta = true
+  const tcu = http.createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      if (req.url.endsWith(fora)) { res.statusCode = 503; return res.end() }
+      res.setHeader('content-type', 'application/json')
+      // Registro numérico: o zero à esquerda do CPF se perde e é reposto na comparação.
+      res.end(consta && req.url.endsWith('responsaveis-inabilitados') ? JSON.stringify([{ numeroRegistro: 1144477735 }]) : '[]')
+    })
+  })
+  const f = falso()
+  const [url, urlTcu] = [await ouvir(f.s), await ouvir(tcu)]
+  try {
+    // TCU_URL só é conferida quando o TCU está na lista.
+    processosRj.criar({ env: { ...env(url), TCU_URL: 'http://tcu.exemplo.invalid', PROCESSOS_RJ_CPF: 'TJRJ', PROCESSOS_RJ_DJEN: '' } })
+    const a = processosRj.criar({ env: { ...env(url), TCU_URL: urlTcu, PROCESSOS_RJ_CPF: 'TJRJ,TCU', PROCESSOS_RJ_DJEN: '' } })
+    let r = validarResposta('judicial', await a.consultar({ cpf: '01144477735', nome: 'Marina Exemplo' }), 1e6)
+    let c = r.dados.cobertura.find(x => x.tribunal === 'TCU')
+    assert.equal(c.situacao, 'ok')
+    assert.deepEqual(c.certidao, { consta: true, listas: ['inabilitados'], listasNaoConsultadas: 1 })
+    consta = false
+    r = validarResposta('judicial', await a.consultar({ cpf: '01144477735', nome: 'Marina Exemplo' }), 1e6)
+    c = r.dados.cobertura.find(x => x.tribunal === 'TCU')
+    assert.deepEqual([c.situacao, c.erro], ['falha', 'http_503'])
+  } finally { await fechar(f.s); await fechar(tcu) }
+})

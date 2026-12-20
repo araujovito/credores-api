@@ -1133,13 +1133,22 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     return situacao
   }
 
+  // O que a leitura atual devolveu nunca é cortado (cortar faria voltar como novidade); das chaves antigas,
+  // as de publicação vêm antes das de andamento e o total guardado para aí em 6.000.
+  function chavesParaGuardar(lidas, andamentos, conhecidos) {
+    const atuais = new Set([...lidas, ...andamentos])
+    const antigas = [...conhecidos].filter(c => !atuais.has(c))
+    const pub = c => c.startsWith('p2|') || c.startsWith('pub|')
+    return [...atuais, ...[...antigas.filter(pub), ...antigas.filter(c => !pub(c))].slice(0, Math.max(0, 6000 - atuais.size))]
+  }
+
   async function verificarMonitoramento(operador = 'sistema', { limite } = {}) {
     exigirDatajud()
     if (verificando) throw new ErroServico(409, 'verificacao_em_andamento', 'Já existe uma verificação em andamento.')
+    const lote = Math.min(Math.max((Number.isInteger(limite) && limite) || config.monitoramento.lote, 1), config.monitoramento.lote)
     verificando = true
-    const lote = Math.min(Math.max(Number(limite) || config.monitoramento.lote, 1), config.monitoramento.lote)
     const corte = config.agora() - config.monitoramento.intervaloHoras * 3_600_000
-    const r = { verificados: 0, comNovidade: 0, falhas: 0, falhasPublicacoes: 0, encerrados: 0, interrompidaPorLimite: false }
+    const r = { verificados: 0, comNovidade: 0, falhas: 0, falhasPublicacoes: 0, publicacoesNaoConsultadas: 0, encerrados: 0, interrompidaPorLimite: false }
     let djenSuspenso = false, errosDjenSeguidos = 0
     const comNovidade = []
     try {
@@ -1184,7 +1193,8 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
           if (djen && config.publicacoes.ativo && !djenSuspenso && vigente()) {
             const inicio = Date.now()
             try {
-              const p = await emSegundoPlano(() => djen.publicacoesDoProcesso(cnj.digitos, { signal: AbortSignal.timeout(30000), maximo: config.publicacoes.maxPorProcesso, maxCaracteres: config.publicacoes.maxCaracteres, cpf: autorizacao._dados.cpf, nomes: [autorizacao._dados.nome] }))
+              // A vigência é conferida de novo na hora em que a chamada sai da fila, não só ao entrar.
+              const p = await emSegundoPlano(() => { if (!vigente()) throw new ErroFonte('nao_consultado'); return djen.publicacoesDoProcesso(cnj.digitos, { signal: AbortSignal.timeout(30000), maximo: config.publicacoes.maxPorProcesso, maxCaracteres: config.publicacoes.maxCaracteres, cpf: autorizacao._dados.cpf, nomes: [autorizacao._dados.nome] }) })
               publicacoes = p.publicacoes.map(x => ({ chave: x.chave, tipo: 'publicacao', data: x.data, nome: x.documento ?? x.tipo ?? 'Publicação', orgao: x.orgao, texto: x.texto, ...(x.cortado ? { cortado: true } : {}) }))
               chavesLidas = Array.isArray(p.chaves) ? p.chaves : publicacoes.map(x => x.chave)
               errosDjenSeguidos = 0
@@ -1196,19 +1206,22 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
             }
             db.prepare('insert into chamadas_fornecedor (em, fonte, fornecedor, situacao, codigo_erro, duracao_ms, custo_centavos) values (?, ?, ?, ?, ?, ?, ?)')
               .run(config.agora(), 'monitoramento', 'djen', erroDjen ? 'falha' : 'ok', erroDjen, Date.now() - inicio, 0)
-          } else if (djen && config.publicacoes.ativo && djenSuspenso) erroDjen = 'nao_consultado'
+          } else if (djen && config.publicacoes.ativo && djenSuspenso) { erroDjen = 'nao_consultado'; r.publicacoesNaoConsultadas++ }
           // Chave antiga (hash do texto guardado): só para reconhecer o que versões anteriores já tinham visto.
           const chaveAntiga = x => `pub|${sha256(`${x.data}|${x.nome}|${x.texto}`).toString('hex').slice(0, 24)}`
           const conhecida = x => conhecidos.has(x.chave) || conhecidos.has(chaveAntiga(x))
           // Linha de base das publicações na primeira vez em que são lidas (inclusive em acompanhamento antigo).
           let novasPublicacoes = []
-          if (publicacoes && anterior?.comPublicacoes) {
+          // Estado gravado antes da chave estável: esta leitura vira a linha de base (a ocultação de CPF mudou o
+          // texto guardado e o hash antigo deixaria publicações velhas voltarem como novidade).
+          if (publicacoes && anterior?.comPublicacoes && anterior.chavesPub === 2) {
             // A mesma decisão em duas comunicações do mesmo ciclo conta uma vez.
             const textosVistos = new Set()
-            novasPublicacoes = publicacoes.filter(x => !conhecida(x) && !textosVistos.has(`${x.data}|${x.texto}`) && textosVistos.add(`${x.data}|${x.texto}`)).map(({ chave: _c, ...x }) => x)
+            const igual = x => `${x.data}|${x.nome}|${x.orgao}|${x.texto}`
+            novasPublicacoes = publicacoes.filter(x => !conhecida(x) && !textosVistos.has(igual(x)) && textosVistos.add(igual(x))).map(({ chave: _c, ...x }) => x)
             // Novas além das que têm o texto guardado (só quando o estado já usa a chave estável).
             const comTexto = new Set(publicacoes.map(x => x.chave))
-            const semTexto = anterior.chavesPub === 2 ? chavesLidas.filter(c => !conhecidos.has(c) && !comTexto.has(c)).length : 0
+            const semTexto = chavesLidas.filter(c => !conhecidos.has(c) && !comTexto.has(c)).length
             if (semTexto) novasPublicacoes.push({ tipo: 'publicacao', data: null, nome: 'Outras publicações', orgao: null, texto: `Mais ${semTexto} publicação(ões) nova(s) no diário, sem o texto guardado aqui: consultar o processo.` })
           }
           const novos = [...novasPublicacoes, ...novosAndamentos]
@@ -1222,12 +1235,14 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
               const evId = Number(ev.lastInsertRowid)
               db.prepare('update monitoramento_eventos set detalhe = ? where id = ?').run(cifrarJson(chaveCifra, novos, `evento:${evId}`), evId)
             }
+            // Diário não consultado neste ciclo (suspenso): volta à fila em 6 horas, não em um intervalo inteiro.
+            const verificadoEm = erroDjen === 'nao_consultado' ? Math.min(config.agora(), corte + 6 * 3_600_000) : config.agora()
             db.prepare(`update monitorados set verificado_em = ?, ultimo_erro = ?, ultima_novidade_em = coalesce(?, ultima_novidade_em), estado = ? where id = ?`).run(
-              config.agora(), erroDjen ? `publicacoes:${erroDjen}` : null, novos.length ? config.agora() : null,
+              verificadoEm, erroDjen ? `publicacoes:${erroDjen}` : null, novos.length ? config.agora() : null,
               // Conhecidos acumulam (até 3.000): se o DataJud devolver o processo vazio ou sem um
               // grau numa verificação, os andamentos antigos não voltam como novidade na seguinte.
               cifrarJson(chaveCifra, { ...resumoDatajud(resultado), ...(publicacoes || anterior?.comPublicacoes ? { comPublicacoes: true } : {}), ...(publicacoes || anterior?.chavesPub === 2 ? { chavesPub: 2 } : {}),
-                chaves: [...new Set([...chavesLidas, ...todos.map(chave), ...conhecidos])].slice(0, 3000) }, `monitorado:${l.id}:estado`), l.id)
+                chaves: chavesParaGuardar(chavesLidas, todos.map(chave), conhecidos) }, `monitorado:${l.id}:estado`), l.id)
             return true
           })
           if (!gravou) continue
