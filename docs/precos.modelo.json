@@ -4,7 +4,8 @@
     "cadastro":   { "precoPorChamada": null, "franquiaChamadas": 0, "minimoMensal": 0, "mensalidade": 0, "chamadasPorAnalise": 1, "taxaTentativasSemResultado": 0 },
     "criminal":   { "precoPorChamada": null, "franquiaChamadas": 0, "minimoMensal": 0, "mensalidade": 0, "chamadasPorAnalise": 1, "taxaTentativasSemResultado": 0 },
     "financeiro": { "precoPorChamada": null, "franquiaChamadas": 0, "minimoMensal": 0, "mensalidade": 0, "chamadasPorAnalise": 1, "taxaTentativasSemResultado": 0 },
-    "judicial":   { "precoPorChamada": null, "franquiaChamadas": 0, "minimoMensal": 0, "mensalidade": 0, "chamadasPorAnalise": 1, "taxaTentativasSemResultado": 0 }
+    "judicial":   { "precoPorChamada": null, "franquiaChamadas": 0, "minimoMensal": 0, "mensalidade": 0, "chamadasPorAnalise": 1, "taxaTentativasSemResultado": 0 },
+    "dividas":    { "precoPorChamada": null, "franquiaChamadas": 0, "minimoMensal": 0, "mensalidade": 0, "chamadasPorAnalise": 3, "taxaTentativasSemResultado": 0 }
   },
   "jusfy": {
     "240 créditos": { "mensalidade": null, "creditos": 240, "creditosPorAnalise": null, "precoCreditoExcedente": null },
