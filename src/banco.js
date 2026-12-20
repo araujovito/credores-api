@@ -139,6 +139,8 @@ function abrirBanco(arquivo) {
   if (!colunas.includes('custo_centavos')) db.exec('alter table chamadas_fornecedor add column custo_centavos integer')
   // Quem repetiu uma análise interrompida também é executor (não pode revisá-la).
   if (!db.prepare('pragma table_info(analises)').all().some(c => c.name === 'reexecutada_por')) db.exec('alter table analises add column reexecutada_por text')
+  // Processo confirmado como do titular: a marca fica no acompanhamento para valer depois que a análise expira.
+  if (!db.prepare('pragma table_info(monitorados)').all().some(c => c.name === 'confirmado')) db.exec('alter table monitorados add column confirmado integer not null default 0')
   // Colunas que versões anteriores gravavam em claro: o dado agora fica só no estado cifrado.
   db.exec('update monitorados set total_movimentos = null, ultimo_movimento_em = null where total_movimentos is not null or ultimo_movimento_em is not null')
   if (arquivo !== ':memory:') fs.chmodSync(arquivo, 0o600)

@@ -3,7 +3,8 @@
 // Devolve só os 11 dígitos se o CPF for válido (dígitos verificadores
 // conferidos); caso contrário, null.
 function normalizarCpf(valor) {
-  const d = String(valor ?? '').replace(/[.\-\s]/g, '')
+  if (typeof valor !== 'string' && typeof valor !== 'number') return null
+  const d = String(valor).replace(/[.\-\s]/g, '')
   if (!/^\d{11}$/.test(d) || /^(\d)\1{10}$/.test(d)) return null
   for (const n of [9, 10]) {
     let soma = 0

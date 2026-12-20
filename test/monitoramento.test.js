@@ -651,11 +651,15 @@ test('identidade (rodada 3): descarte sem conferência só com declaração expl
   let djenFora = true
   const djen = { publicacoesDoProcesso: async () => { if (djenFora) throw new ErroFonte('http_503')
     return { total: 1, partes: [], advogados: [], cpfNoTexto: null, outroCpfJuntoAoNome: false, chaves: ['p2|1'], publicacoes: [{ chave: 'p2|1', data: '2026-12-01', documento: 'Despacho', orgao: '1ª Vara', texto: 'Penhora dos bens de TERCEIRO SIGILOSO.' }] } } }
-  const ctx = montar({ datajud: dj, djen, env: { PUBLICACOES_DJEN: 'ativado' }, fornecedores: { judicial } })
+  const fsN = require('node:fs'), pathN = require('node:path')
+  const pastaRel = fsN.mkdtempSync(pathN.join(require('node:os').tmpdir(), 'credores-rel-'))
+  const ctx = montar({ datajud: dj, djen, env: { PUBLICACOES_DJEN: 'ativado', RELATORIOS_DIR: pastaRel }, fornecedores: { judicial } })
   const analisar = async autId => { const x = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: autId, fontes: ['judicial'] }); await ctx.servico.aguardarSegundoPlano(); return x }
   const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
   const a = await analisar(aut.id)
   const b = await analisar(aut.id)
+  // Relatório salvo em claro antes do descarte: sai do disco junto com o processo do homônimo.
+  for (const x of [a, b]) fsN.writeFileSync(pathN.join(pastaRel, `analise-${x.id}.html`), 'relatório antigo')
   ctx.servico.decidirIdentidade('op2', b.id, { nota: 'histórico que não pode sumir', decisoes: [{ numero: N(3), decisao: 'titular' }] })
   ctx.servico.decidirIdentidade('op2', b.id, { nota: 'desfaço', decisoes: [{ numero: N(3), decisao: 'pendente' }] })
 
@@ -666,6 +670,7 @@ test('identidade (rodada 3): descarte sem conferência só com declaração expl
   const depois = decidir([{ numero: N(1), decisao: 'homonimo', semConferencia: true }, { numero: N(2), decisao: 'homonimo', semConferencia: true }])
   assert.equal(depois.resumo.judicial.quantidade, 1)
   assert.deepEqual(depois.decisoesIdentidade.at(-1).itens.map(i => i.semConferencia), [true, true])
+  assert.deepEqual(fsN.readdirSync(pastaRel), [], 'os relatórios das duas análises afetadas foram apagados')
   // Panorama e resumo por processo acompanham o que restou.
   assert.equal(depois.resumo.judicial.panorama.total, 1)
   assert.match(depois.resumo.judicial.panorama.texto, /^1 processo: 1 como réu, 0 como autor; /)
@@ -691,6 +696,16 @@ test('identidade (rodada 3): descarte sem conferência só com declaração expl
   ctx.servico.decidirIdentidade('op2', b.id, { nota: 'É o titular', decisoes: [{ numero: N(3), decisao: 'titular' }] })
   acesso = ctx.servico.dadosDoTitular('admin', { cpf: CPF })
   assert.ok(JSON.stringify(acesso.monitorados).includes('TERCEIRO SIGILOSO'))
+  // A análise 'a' ainda tem o processo como não confirmado: as notas livres de quem revisou não vão ao titular.
+  const deA = acesso.analises.find(x => x.id === a.id)
+  assert.ok(deA.decisoesIdentidade.every(d => d.nota === undefined && d.notaOmitida === true))
+  // A confirmação fica no acompanhamento: continua valendo depois que as análises expiram.
+  assert.equal(ctx.db.prepare('select confirmado c from monitorados where id = ?').get(m.id).c, 1)
+  ctx.db.prepare('delete from analises').run()
+  acesso = ctx.servico.dadosDoTitular('admin', { cpf: CPF })
+  assert.equal(acesso.analises.length, 0)
+  assert.ok(JSON.stringify(acesso.monitorados).includes('TERCEIRO SIGILOSO'))
+  fsN.rmSync(pastaRel, { recursive: true, force: true })
 })
 
 test('aviso ao sistema de origem: novidade do monitoramento dispara um POST assinado, só com identificadores', async () => {
