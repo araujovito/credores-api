@@ -122,3 +122,25 @@ test('consolidar: nome de duas palavras na busca pelo nome gera alerta de nome c
   assert.ok(!tem(fontes('nome'), 'José Carlos da Silva'))
   assert.ok(!tem(fontes('cpf'), 'José da Silva'), 'sem busca pelo nome não há o que alertar')
 })
+
+test('relatório: texto de terceiros sai escapado; processos, identidade e publicações aparecem', () => {
+  const { relatorioHtml } = require('../src/relatorio')
+  const N = '0001234-38.2025.8.19.0001'
+  const html = relatorioHtml({
+    id: 'a1', titular: { nome: 'Marina <b>Exemplo</b>', cpfMascarado: '***.982.247-**' }, situacao: 'concluida', executadaPor: 'op1',
+    criadaEm: '2026-12-20T10:00:00.000Z', concluidaEm: '2026-12-20T10:00:05.000Z', expiraEm: '2027-01-19T10:00:00.000Z',
+    revisao: { situacao: 'pendente' }, alertas: [{ fonte: 'judicial', codigo: 'x', mensagem: 'Conferir <img src=x onerror=alert(1)>' }],
+    fontes: { judicial: { situacao: 'ok' }, criminal: { situacao: 'falha', erro: 'tempo_esgotado' } },
+    resumo: { judicial: { completo: false, quantidade: 1, autor: [], outros: [], reu: [{ numeroCnj: N, tribunal: 'TJRJ', polo: 'Réu', classe: 'Execução', identificadoPor: 'nome', revisarIdentidade: true }],
+      cobertura: [{ tribunal: 'TJRJ', meio: 'nome', situacao: 'ok', quantidade: 1 }, { tribunal: 'TRT1', meio: 'certidao', situacao: 'ok', certidao: { consta: false } }] } },
+    andamentos: { situacao: 'concluido', processos: { [N]: { situacao: 'ativo', assuntos: ['Cobrança'], ajuizadoEm: '2025-03-01', ultimoMovimento: { data: '2026-12-01T10:00:00.000Z', nome: 'Sentença' },
+      partes: [{ nome: 'BANCO "X" S.A.', polo: 'Autor' }], identidade: { conclusao: 'homonimo_provavel', sinais: ['outro_cpf_junto_ao_nome'] },
+      totalPublicacoes: 3, publicacoes: [{ data: '2026-12-01', documento: 'Sentença', texto: 'JULGO </pre><script>alert(1)</script> PROCEDENTE', cortado: true }] } } },
+  })
+  assert.ok(!/<script|<img|<b>Exemplo/.test(html), 'nada de terceiros vira marcação')
+  for (const trecho of [N, 'Provável homônimo', 'CPF de outra pessoa junto do nome', 'Ativo', '01/03/2025', 'BANCO &quot;X&quot; S.A.', 'JULGO &lt;/pre&gt;', 'texto cortado', 'certidão negativa', 'Falhou: tempo_esgotado', 'A lista pode estar incompleta']) {
+    assert.ok(html.includes(trecho), `faltou: ${trecho}`)
+  }
+  // Análise sem fonte judicial e sem resultado não quebra.
+  assert.ok(relatorioHtml({ id: 'a2', titular: {}, situacao: 'interrompida', revisao: {} }).includes('não concluída'))
+})

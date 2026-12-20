@@ -180,6 +180,10 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 - **Processos declarados pelo titular.** No registro da autorização, o campo opcional `processosDeclarados` (até 50 números CNJ) guarda o que o próprio titular declarou no termo. Na análise: o declarado que as buscas acharem fica `confirmado`; o declarado que nenhuma busca achar **entra assim mesmo** (`identificadoPor: "declaracao"`, alerta `declarado_nao_encontrado`) e ganha andamentos e publicações; o que for achado fora da lista sai com `naoDeclarado: true` e alerta `processo_nao_declarado` (omissão ou homônimo). Processo declarado não pode ser descartado como homônimo (409 `declarado_pelo_titular`).
 - Alerta `nome_curto`: houve busca pelo nome e o nome do titular tem só duas palavras (fora de/da/dos): chance alta de homônimo.
 
+**Relatório para leitura** — `GET /v1/analises/{id}/relatorio`
+
+Devolve a mesma análise como uma página HTML (sem script e sem recurso externo), para quem revisa: alertas, fontes, cada processo com identidade, situação, partes, assunto, último andamento e o texto das decisões publicadas, e onde foi procurado. Imprime bem (Ctrl+P gera o PDF). A leitura é auditada como a da análise. Exemplo: `curl -H "Authorization: Bearer $CHAVE" -H "X-Operador: ana" http://127.0.0.1:8080/v1/analises/<id>/relatorio > analise.html`.
+
 **Decisão por processo** — `POST /v1/analises/{id}/identidade`
 
 ```json

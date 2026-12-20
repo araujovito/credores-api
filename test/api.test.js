@@ -92,6 +92,14 @@ test('API: autenticação, operador, fluxo completo pela rede e download de docu
     const rev2 = await chamar('POST', `/v1/analises/${analise.id}/revisao`, { decisao: 'conferida', nota: 'Conferido com a certidão' }, { 'x-operador': 'bruno@sistema' })
     assert.equal((await rev2.json()).revisao.situacao, 'conferida')
 
+    const rel = await chamar('GET', `/v1/analises/${analise.id}/relatorio`)
+    assert.equal(rel.status, 200)
+    assert.match(rel.headers.get('content-type'), /text\/html/)
+    assert.match(rel.headers.get('content-security-policy'), /default-src 'none'/)
+    const pagina = await rel.text()
+    assert.ok(pagina.includes('Análise de credor') && pagina.includes('Conferido com a certidão') && !pagina.includes('<script'))
+    assert.equal((await chamar('GET', '/v1/analises/00000000-0000-4000-8000-000000000000/relatorio')).status, 404)
+
     assert.equal((await chamar('POST', '/v1/titulares/acesso', { cpf: 'abc' })).status, 400)
     const elim = await (await chamar('POST', '/v1/titulares/eliminacao', { cpf: '529.982.247-25' })).json()
     assert.equal(elim.analises, 1)

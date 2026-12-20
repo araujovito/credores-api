@@ -1,4 +1,5 @@
 'use strict'
+const { relatorioHtml } = require('./relatorio')
 const http = require('node:http')
 const crypto = require('node:crypto')
 const { chaveApiValida } = require('./cripto')
@@ -20,6 +21,7 @@ const ROTAS = [
   }],
   ['GET', '/v1/analises', (s, r) => ({ analises: s.listarAnalises(r.operador, r.q) })],
   ['GET', '/v1/analises/:id', (s, r) => s.obterAnalise(r.operador, r.p.id)],
+  ['GET', '/v1/analises/:id/relatorio', (s, r) => ({ html: relatorioHtml(s.obterAnalise(r.operador, r.p.id)) })],
   ['GET', '/v1/analises/:id/documentos/:doc', (s, r) => arquivo(s.obterDocumento(r.operador, r.p.id, r.p.doc))],
   ['POST', '/v1/analises/:id/andamentos', (s, r) => s.atualizarAndamentos(r.operador, r.p.id)],
   ['POST', '/v1/analises/:id/revisao', (s, r) => s.revisarAnalise(r.operador, r.p.id, r.corpo)],
@@ -120,6 +122,15 @@ function criarServidor({ servico, config, log = console }) {
       const p = { ...rota.regex.exec(url.pathname).groups }
 
       const r = await rota.fn(servico, { operador, corpo, q, p })
+      if (r && typeof r.html === 'string') {
+        // Página sem script e sem recurso externo; o texto de terceiros já vem escapado.
+        const dados = Buffer.from(r.html)
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8', 'content-length': dados.length, 'cache-control': 'no-store',
+          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'", 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+        })
+        return res.end(dados)
+      }
       if (r && r.arquivo) {
         const { tipo, nome, sha256, conteudo } = r.arquivo
         const nomeSeguro = nome.replace(/[^\w.-]/g, '_').slice(0, 120)
