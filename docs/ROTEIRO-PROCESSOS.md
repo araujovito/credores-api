@@ -111,6 +111,63 @@ Com 3 a 5 CPFs autorizados **com processos conhecidos** no RJ: comparar o que a 
 
 ---
 
+## 4a. Dimensionamento: espaço e processamento (medido em 20/12/2026)
+
+### Fases 1 a 3 (consulta sob demanda)
+
+Quase nada. Cada análise guarda o resultado já cifrado no banco que existe: a lista de processos e, por processo, a capa e os andamentos do DataJud (≈ 7 KB por processo com 65 andamentos). Com 50 análises/mês, 3 processos cada e retenção de 30 dias, são **menos de 2 MB** no banco.
+
+O custo é **tempo de espera**, não processador:
+
+| Etapa | Tempo por análise | Observação |
+|---|---|---|
+| Infosimples (TJRJ, TRF2, TRT1 em paralelo) | 15–40 s | medido em 20/12 |
+| DataJud, por processo encontrado | 17–47 s | medido; um de cada vez, por causa do limite |
+| DJEN por nome (3 tribunais) | < 1 s cada | limite de 20 requisições por janela, por IP |
+
+Monitoramento (Fase 3): 150 processos consultados no DataJud uma vez por dia dariam ≈ 1–2 h de chamadas em série por dia, quase todo o tempo esperando a resposta. Semanal é suficiente para análise de crédito e reduz isso a 1/7. A duração da janela de limite do DJEN não está documentada **[não verificado]**.
+
+### Fase 4 (base própria a partir dos cadernos do DJEN)
+
+Medido com os cadernos reais de 18/12/2026 (TJRJ e TRF2 baixados, descompactados e indexados em SQLite, o mesmo banco do projeto) e com os totais de mais 4 dias úteis (17/03, 09/06, 15/09 e 10/11). O TRE-RJ publicou zero em todos os dias da amostra e não pesa.
+
+**Volume por dia útil (média dos 5 dias):**
+
+| Tribunal | Publicações | Caderno compactado | Descompactado (JSON) |
+|---|---|---|---|
+| TJRJ | 50.184 (de 25 mil a 64 mil) | 31,1 MB | ≈ 200 MB |
+| TRF2 | 13.766 | 10,6 MB | ≈ 85 MB |
+| TRT1 (só se o jurídico liberar) | 22.285 | 13,4 MB | — |
+
+**Dois formatos de base:**
+
+- **A — enxuta:** número do processo, tribunal, classe, tipo, órgão, data, nome e polo das partes. Basta para achar processos pelo nome. ≈ 350 bytes por publicação.
+- **B — completa:** A + o texto da publicação, com busca textual (FTS5). ≈ 2,3 a 3,5 KB por publicação.
+
+**Espaço, com 240 dias úteis por ano:**
+
+| Escopo | Base A | Base B | Cadernos originais (se arquivados) |
+|---|---|---|---|
+| TJRJ + TRF2, 1 ano | **5,2 GB** | **40 GB** | 10 GB |
+| TJRJ + TRF2, 5 anos | 26 GB | 198 GB | 50 GB |
+| + TRT1, 1 ano | 7,0 GB | 55 GB | 13 GB |
+| + TRT1, 5 anos | 35 GB | 276 GB | 66 GB |
+
+Esses números são **teto**: o mesmo processo aparece em vários dias, e uma base A que guarde só o par processo–parte (sem repetir a cada publicação) fica menor. Quanto menor não foi medido: precisa de vários dias seguidos.
+
+**Processamento por dia (TJRJ + TRF2), medido numa máquina comum:**
+
+| Etapa | Tempo |
+|---|---|
+| Baixar os 2 cadernos | ≈ 16 s (≈ 42 MB) |
+| Indexar na base A | ≈ 5 s |
+| Indexar na base B | ≈ 18 s |
+| Buscar processos por nome exato | ≈ 2 ms |
+
+Menos de 1 minuto por dia. Uma carga retroativa de 1 ano seriam ≈ 240 downloads (≈ 10 GB) e ≈ 2 h de processamento.
+
+**Conclusão:** espaço e processamento não são o obstáculo; cabem num servidor comum. A base A de 5 anos tem o tamanho de um pendrive. O que pesa na Fase 4 é a **LGPD**: a base guardaria nome e processos de cerca de 15 milhões de publicações por ano de pessoas que não autorizaram nada. A base B ainda guarda o teor das decisões.
+
 ## 5. O que não será feito
 
 - Burlar captcha ou outra proteção dos sites dos tribunais.
