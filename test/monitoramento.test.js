@@ -880,3 +880,23 @@ test('acesso do titular: nota de revisão e panorama não vão com processo não
   const inc = ctx.servico.incluirMonitoramento('op1', aut.id, { numeros: [{ toString: null }] })
   assert.equal(inc.recusados.length, 1)
 })
+
+test('acompanhamento: a marca de confirmado pode ser desfeita depois que a análise que confirmou expirou', async () => {
+  const dj = datajudFalso()
+  const N = cnj('5009001', '2025', '8', '19', '0001')
+  const judicial = { nome: 'fixo', consultar: async () => ({ dados: { completo: true, processos: [{ numeroCnj: N, polo: 'Réu', situacao: 'Ativo', identificadoPor: 'nome' }] }, custoCentavos: 0 }) }
+  const ctx = montar({ datajud: dj, env: { ANDAMENTOS_REPETICOES: '0' }, fornecedores: { judicial } })
+  const aut = ctx.servico.registrarAutorizacao('op1', autorizacaoValida())
+  const analisar = async () => { const x = await ctx.servico.executarAnalise('op1', { idOperacao: idOp(), autorizacaoId: aut.id, fontes: ['judicial'] }); await ctx.servico.aguardarSegundoPlano(); return x }
+  const a = await analisar()
+  const [m] = ctx.servico.incluirMonitoramento('op1', aut.id, { numeros: [N] }).incluidos
+  const marca = () => ctx.db.prepare('select confirmado c from monitorados where id = ?').get(m.id).c
+  ctx.servico.decidirIdentidade('op2', a.id, { nota: 'É o titular', decisoes: [{ numero: N, decisao: 'titular' }] })
+  assert.equal(marca(), 1)
+  ctx.db.prepare('delete from analises').run() // como no expurgo, 30 dias depois
+  const b = await analisar()
+  assert.equal(marca(), 1, 'a análise nova não confirma nem desfaz sozinha')
+  ctx.servico.decidirIdentidade('op2', b.id, { nota: 'Confirmação antiga não se sustenta', decisoes: [{ numero: N, decisao: 'pendente' }] })
+  assert.equal(marca(), 0)
+  assert.throws(() => ctx.servico.decidirIdentidade('op2', b.id, { nota: 'de novo', decisoes: [{ numero: N, decisao: 'pendente' }] }), e => e.codigo === 'sem_decisao')
+})

@@ -370,15 +370,28 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   const aguardarSegundoPlano = async () => { while (pendentes.size) await Promise.allSettled([...pendentes]) }
 
   // Processos confirmados como do titular em alguma análise dele (CPF na origem ou no texto, declarado, conferido).
+  const cacheConfirmados = new Map()
   function confirmadosDoTitular(cpfHmac) {
     const confirmados = new Set()
     for (const o of db.prepare('select id, resultado from analises where cpf_hmac = ? and resultado is not null').all(cpfHmac)) {
       try {
-        const r = decifrarJson(chaveCifra, o.resultado, `analise:${o.id}`)
-        if (r.fontes?.judicial?.situacao !== 'ok') continue
-        const t = titularDaAnalise(o.id, r)
-        const la = avaliarIdentidades(r.fontes.judicial.dados.processos, r.andamentos?.processos, r.identidades, t.nomes, t.declarados)
-        for (const [n, v] of Object.entries(la)) if (v.conclusao === 'confirmado') confirmados.add(soDigitos(n))
+        // Cada gravação do resultado gera um bloco cifrado diferente: o começo dele serve de chave para não
+        // decifrar e reavaliar de novo uma análise que não mudou.
+        const marca = `${o.resultado.length}:${Buffer.from(o.resultado.subarray(0, 48)).toString('base64')}`
+        let doCache = cacheConfirmados.get(o.id)
+        if (doCache?.marca !== marca) {
+          const r = decifrarJson(chaveCifra, o.resultado, `analise:${o.id}`)
+          const lista = []
+          if (r.fontes?.judicial?.situacao === 'ok') {
+            const t = titularDaAnalise(o.id, r)
+            const la = avaliarIdentidades(r.fontes.judicial.dados.processos, r.andamentos?.processos, r.identidades, t.nomes, t.declarados)
+            for (const [n, v] of Object.entries(la)) if (v.conclusao === 'confirmado') lista.push(soDigitos(n))
+          }
+          if (cacheConfirmados.size >= 2000) cacheConfirmados.clear()
+          doCache = { marca, lista }
+          cacheConfirmados.set(o.id, doCache)
+        }
+        for (const d of doCache.lista) confirmados.add(d)
       } catch { /* análise ilegível não confirma nada */ }
     }
     return confirmados
@@ -794,8 +807,11 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
         let outrasAnalises = 0, conferenciaDispensada = false
         if (decisao === 'titular') atual = { ...atual, identidades: { ...semDecisao, [numero]: { decisao: 'titular', por: operador, em } } }
         else if (decisao === 'pendente') {
-          if (!ident.sinais.includes('conferido_na_revisao')) throw new ErroServico(409, 'sem_decisao', `O processo ${numero} não tem confirmação manual a desfazer.`)
-          atual = { ...atual, identidades: semDecisao }
+          if (!ident.sinais.includes('conferido_na_revisao')) {
+            // A confirmação pode ter ficado só no acompanhamento (a análise que a registrou expirou): desfazer tira a marca.
+            const marcado = db.prepare('select 1 from monitorados where cpf_hmac = ? and numero_hmac = ? and confirmado = 1').get(linha.cpf_hmac, nh)
+            if (!marcado || ident.conclusao === 'confirmado') throw new ErroServico(409, 'sem_decisao', `O processo ${numero} não tem confirmação manual a desfazer.`)
+          } else atual = { ...atual, identidades: semDecisao }
           rebaixar.add(digitos)
         } else {
           if (ident.sinais.includes('identificado_por_cpf')) throw new ErroServico(409, 'identificado_por_cpf', `O processo ${numero} foi identificado pelo CPF do titular: não pode ser descartado como homônimo.`)

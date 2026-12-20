@@ -174,7 +174,7 @@ Copie o padrão de `test/api.test.js`: suba um servidor HTTP falso que responda 
 
 ## Busca pelo nome no país inteiro (20/12/2026)
 
-O diário nacional (DJEN) aceita a busca por `nomeParte` **sem** `siglaTribunal`: conferido na API real, uma consulta devolveu publicações de dois tribunais. `PROCESSOS_RJ_DJEN=BRASIL` usa isso: uma requisição por grafia do nome cobre todos os tribunais que publicam no diário, em vez de uma por tribunal (o limite é de 20 requisições por janela). O que isso **não** dá: processo sem publicação no diário (sistemas antigos, processos anteriores à adesão do tribunal, segredo de justiça) e processos em que o nome da parte está grafado de outro jeito. A busca pelo CPF continua restrita aos tribunais que a Infosimples atende (TJRJ e TRF2 eproc).
+O diário nacional (DJEN) aceita a busca por `nomeParte` **sem** `siglaTribunal`: conferido na API real, uma consulta devolveu publicações de dois tribunais. `PROCESSOS_RJ_DJEN=BRASIL` usa isso: uma requisição por grafia do nome cobre todos os tribunais que publicam no diário, em vez de uma por tribunal (o limite é de 20 requisições por janela). O que isso **não** dá: processo sem publicação no diário (sistemas antigos, processos anteriores à adesão do tribunal, segredo de justiça) e processos em que o nome da parte está grafado de outro jeito. A busca pelo CPF continua restrita aos tribunais que a Infosimples atende (TJRJ e TRF2 eproc). As siglas do diário não são as do DataJud (conferido na API real: a Justiça Eleitoral do DF aparece como `TRE-DF` no diário e `TRE-DFT` no DataJud); por isso o tribunal e o polo de cada processo vêm da publicação que não é de tribunal superior, sem comparar siglas.
 
 ## Fontes que ainda faltam (pesquisa de 20/12/2026)
 

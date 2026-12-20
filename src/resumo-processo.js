@@ -18,7 +18,10 @@ const plano = t => String(t ?? '').replace(/[\s\S]/g, c => { const x = (c.normal
 // simples e tipográficas; a aspa tem de abrir colada à palavra seguinte e fechar colada à anterior, para que
 // uma aspa perdida não engula o dispositivo.
 const RE_CITACAO = /(?<![A-Z0-9])"(?=\S)[^"]{0,1500}?(?<=\S)"(?![A-Z0-9])|\u201c[^\u201d]{0,1500}\u201d|(?<![A-Z0-9])'(?=\S)[^']{0,1500}?(?<=\S)'(?![A-Z0-9])|\u2018[^\u2019]{0,1500}\u2019/g
-const semCitacoes = t => t.replace(RE_CITACAO, m => ' '.repeat(m.length))
+// Transcrição anunciada por dois-pontos cuja aspa nunca fecha ("…assim dispôs: \"JULGO…"): o resto do texto
+// (até 1.500 caracteres) também é citação. Aspa solta no meio de uma frase não entra aqui.
+const RE_CITACAO_ABERTA = /:\s*["\u201c](?=\S)[^"\u201c\u201d]{0,1500}$/
+const semCitacoes = t => t.replace(RE_CITACAO, m => ' '.repeat(m.length)).replace(RE_CITACAO_ABERTA, m => ' '.repeat(m.length))
 
 // Pedaços das expressões. X: qualquer coisa dentro da mesma frase; o ponto de número, de "art." e de
 // abreviação ("S.A.", "LTDA.", "fls.") não a encerra.

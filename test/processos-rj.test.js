@@ -499,3 +499,19 @@ test('RJ (BRASIL): tribunal e polo vêm da origem; sigla que não é texto não 
     assert.equal(pedidos.length, 2, 'parou na página repetida')
   } finally { await fechar(s) }
 })
+
+test('RJ (BRASIL): sigla do diário diferente da derivada do número ainda conta como tribunal de origem', async () => {
+  // Número da Justiça Eleitoral do DF: o DataJud chama de TRE-DFT, o diário de TRE-DF.
+  const N = cnj('0600123', '2024', '6', '07', '0001')
+  const s = http.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json')
+    const itens = [{ ...publicacao(N, 'TSE', [['MARINA EXEMPLO', 'A']], '2026-06-01'), id: 1 }, { ...publicacao(N, 'TRE-DF', [['MARINA EXEMPLO', 'P']], '2024-05-01'), id: 2 }]
+    res.end(JSON.stringify({ status: 'success', count: itens.length, items: itens }))
+  })
+  const url = await ouvir(s)
+  try {
+    const a = processosRj.criar({ env: { INFOSIMPLES_TOKEN: 'tk', DJEN_URL: url, PROCESSOS_RJ_CPF: '', PROCESSOS_RJ_DJEN: 'BRASIL' } })
+    const r = validarResposta('judicial', await a.consultar({ cpf: '52998224725', nome: 'Marina Exemplo' }), 1e6)
+    assert.deepEqual(r.dados.processos.map(p => [p.tribunal, p.polo]), [['TRE-DF', 'Réu']])
+  } finally { await fechar(s) }
+})

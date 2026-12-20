@@ -420,3 +420,17 @@ test('TCU: registro achado com listas sem resposta aparece no alerta e no relat�
   const { relatorioHtml } = require('../src/relatorio')
   assert.match(relatorioHtml({ id: 'x', situacao: 'concluida', fontes, resumo, alertas }), /certidão positiva \(3 lista\(s\) não responderam\)/)
 })
+
+test('desfecho: transcrição anunciada por dois-pontos com aspa que nunca fecha não é decisão', () => {
+  const { desfechoDe } = require('../src/resumo-processo')
+  const um = texto => desfechoDe([{ data: null, texto }], null, 'Autor')?.tipo ?? null
+  assert.equal(um('Trata-se de embargos contra a sentença embargada: "JULGO IMPROCEDENTE o pedido. Intimem-se as partes para manifestação'), null)
+  assert.equal(um('O autor sustenta que o contrato "de adesão é nulo. É o relatório. JULGO PROCEDENTE o pedido.'), 'procedente')
+})
+
+test('cifra: dois blocos do mesmo conteúdo começam diferente (a marca do cache de confirmados depende disso)', () => {
+  const { cifrarJson } = require('../src/cripto')
+  const chave = Buffer.alloc(32, 7)
+  const [a, b] = [cifrarJson(chave, { x: 1 }, 'analise:1'), cifrarJson(chave, { x: 1 }, 'analise:1')]
+  assert.notEqual(Buffer.from(a.subarray(0, 48)).toString('hex'), Buffer.from(b.subarray(0, 48)).toString('hex'))
+})

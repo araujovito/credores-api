@@ -86,6 +86,7 @@ function criarDjen(env = {}) {
   // A busca do DJEN é aproximada: os demais nomes são descartados em memória.
   // aceitos: outras grafias do mesmo titular (ex.: nome do termo e da Receita).
   // tetoPaginas: quem chama com mais de uma grafia divide as páginas, para não gastar a janela de 20 requisições só na busca.
+  const SUPERIORES = new Set(['STF', 'STJ', 'TST', 'TSE', 'STM', 'CNJ', 'CJF', 'CSJT', 'TNU'])
   async function buscarPorNome(nome, tribunal, { signal, aceitos = [], tetoPaginas = maxPaginas } = {}) {
     exigirTribunaisPermitidos([tribunal])
     if (chaveNome(nome).split(' ').length < 2) throw new ErroFonte('nome_insuficiente')
@@ -122,11 +123,13 @@ function criarDjen(env = {}) {
         // em que o polo pode vir invertido) só vale enquanto não houver uma da origem.
         const sigla = typeof item.siglaTribunal === 'string' && /^[A-Z0-9-]{2,10}$/.test(item.siglaTribunal) && item.siglaTribunal !== 'BRASIL' ? item.siglaTribunal : null
         const origem = analisarNumeroCnj(numero).tribunal ?? null
-        const daOrigem = Boolean(origem) && sigla === origem
+        // "Da origem" = não é de tribunal superior. Comparar com a sigla derivada do número não serve: o diário usa
+        // siglas próprias (conferido em 20/12/2026: TRE-DF no diário, TRE-DFT no DataJud).
+        const daOrigem = Boolean(sigla) && !SUPERIORES.has(sigla)
         if (anterior && ((anterior.daOrigem && !daOrigem) || (anterior.daOrigem === daOrigem && (anterior.ultimaPublicacao || '') >= (data || '')))) continue
         processos.set(numero, {
           numeroCnj: numero,
-          tribunal: tribunal !== 'BRASIL' ? tribunal : origem ?? sigla ?? 'Não informado',
+          tribunal: tribunal !== 'BRASIL' ? tribunal : (daOrigem ? sigla : origem ?? sigla) ?? 'Não informado',
           daOrigem,
           polo: poloDe(meu.polo),
           ...(texto(item.nomeClasse) ? { classe: texto(item.nomeClasse) } : {}),
