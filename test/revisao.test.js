@@ -379,3 +379,25 @@ test('identidade (rodada 4): formatos que escapavam da ocultação e números qu
   // Os onze dígitos do titular em forma de valor ou de identificador não confirmam.
   for (const t of ['saldo 529982247.25', 'ID 529982247 - 25']) assert.equal(sinaisNoTexto([t], TIT, NOMES).cpfNoTexto, null, t)
 })
+
+test('identidade (rodada 6): listas de CPFs, rótulos por extenso, ponto faltando e CPF/ME', () => {
+  const { sinaisNoTexto, ocultarCpfsDeTerceiros } = require('../src/identidade')
+  const TIT = '52998224725', NOMES = ['Marina Exemplo']
+  const s = t => sinaisNoTexto([t], TIT, NOMES), oculta = t => ocultarCpfsDeTerceiros(t, TIT)
+  // Listas: todos os itens herdam o rótulo; o de terceiro sai, o do titular confirma.
+  for (const t of ['CPFs 11144477735 / 52998224725 / 12345678909', 'CPFs: 11144477735 (João), 12345678909 (José) e 52998224725 (Marina)', 'CPFs 111.444.777/35 e 52998224725', 'CPFs 111 444 777 35, 52998224725']) {
+    assert.equal(s(t).cpfNoTexto, 'completo', t)
+    assert.ok(!/111\D{0,3}444\D{0,3}777\D{0,3}35/.test(oculta(t)) && !oculta(t).includes('12345678909') && oculta(t).includes('52998224725'), oculta(t))
+  }
+  const longa = `CPFs: ${Array.from({ length: 11 }, () => '11144477735').join(', ')} e 52998224725`
+  assert.ok(!oculta(longa).includes('11144477735') && s(longa).cpfNoTexto === 'completo')
+  // Rótulos e formas que antes não eram reconhecidos.
+  for (const t of ['inscrita no Cadastro de Pessoas Físicas sob o nº 52998224725', 'CPF do titular da conta: 52998224725', 'CPF 529.982247-25', 'CPFnº 52998224725', 'CPF nº 529.982.247\u00ad-25', 'CIC 52998224725']) assert.equal(s(t).cpfNoTexto, 'completo', t)
+  // "CPF/ME" liga o CPF ao nome, como "CPF/MF".
+  assert.equal(s('MARINA EXEMPLO, inscrita no CPF/ME sob o nº 111.444.777-35').outroCpfJuntoAoNome, true)
+  // O que não é CPF continua fora.
+  for (const t of ['conta corrente nº 52998224725', 'CPF não informado. Telefone: 52998224725', 'Tabela: principal 529.982 247.25']) assert.equal(s(t).cpfNoTexto, null, t)
+  const inicio = Date.now()
+  oculta(`CPFs: ${'11144477735, '.repeat(15000)}`); s('CPF '.repeat(50000))
+  assert.ok(Date.now() - inicio < 3000, `levou ${Date.now() - inicio} ms`)
+})
