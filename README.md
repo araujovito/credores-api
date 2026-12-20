@@ -11,9 +11,9 @@ Requer Node.js 22.13 ou mais novo. **Não há dependências externas**: nada de 
 ```bash
 cp .env.exemplo .env
 npm run chaves            # cole as três primeiras linhas no .env; entregue CHAVE_API ao sistema de origem
-npm test                  # 70 testes
-npm run analisar          # fluxo completo pelo terminal: termo -> análise -> relatório em dados/relatorios/, incluindo fluxo HTTP e todos os adaptadores
+npm test                  # 70 testes, incluindo fluxo HTTP e todos os adaptadores
 npm start
+npm run analisar          # com o serviço no ar: termo -> análise -> relatório em dados/relatorios/
 ```
 
 Para ver funcionando sem fornecedor real, ponha `MODO=demonstracao` no `.env`: as fontes passam a usar o simulador, que devolve dados fictícios e uma certidão em PDF. Os resultados saem com `"demonstracao": true`.
