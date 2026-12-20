@@ -6,7 +6,7 @@ Base: `http://<host>:<porta>`. Todas as rotas `/v1` exigem:
 |---|---|
 | `Authorization` | `Bearer <CHAVE_API>` (gerada por `npm run chaves`) |
 | `X-Operador` | identificador do usuário humano no sistema de origem (até 100 caracteres: letras, números, `. @ : + - _`) |
-| `Content-Type` | `application/json` em toda requisição `POST` |
+| `Content-Type` | `application/json` em toda requisição `POST` com corpo |
 
 O serviço não tem login próprio. Quem decide **quais usuários** podem eliminar dados, revisar ou ver auditoria é o sistema que chama a API. O `X-Operador` vai para a auditoria e impede quem executou uma análise de revisá-la.
 
@@ -18,9 +18,10 @@ Erros: `{"erro": {"codigo": "...", "mensagem": "..."}}`.
 |---|---|
 | 400 | dados inválidos (`cpf_invalido`, `termo_invalido`, `dados_invalidos`, `operador_obrigatorio`, `json_invalido`) |
 | 401 | chave de API ausente ou errada |
-| 403 | `autorizacao_vencida`, `autorizacao_revogada`, `autorizacao_futura`, `fora_do_escopo`, `revisor_igual_executor` |
+| 403 | `autorizacao_vencida`, `autorizacao_revogada`, `autorizacao_futura`, `fora_do_escopo`, `revisor_igual_executor`, `autorizacao_nao_permite` |
 | 404 | registro inexistente ou já eliminado |
-| 409 | `em_andamento`, `operacao_conflitante`, `ja_revogada`, `nao_concluida` |
+| 409 | `em_andamento`, `operacao_conflitante`, `ja_revogada`, `nao_concluida`, `analise_descartada` (autorização revogada ou titular eliminado durante a consulta: nada foi gravado) |
+| 429 | `limite_de_analises`: passou de `MAX_ANALISES_POR_AUTORIZACAO_DIA` (padrão 10) análises novas da mesma autorização em 24 h |
 | 413 / 415 | corpo grande demais / não é JSON |
 
 ---
@@ -118,9 +119,33 @@ Fonte `judicial` com `FONTE_JUDICIAL=processos-rj` (construção própria, RJ): 
 
 Uma parte que falha não derruba as outras: sai `completo: false` e o alerta `tribunal_nao_consultado`. Certidão do TRT1 positiva gera `acao_trabalhista` (a Justiça do Trabalho não lista processos por CPF nem por nome; ver docs/ROTEIRO-PROCESSOS.md). O certificado do TRT1 vem como documento da análise.
 
-Códigos de alerta: `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `tribunal_nao_consultado`, `acao_trabalhista`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`, `certidao_nao_emitida`, `comprovante_ausente`, `titular_falecido`, `divida_ativa_uniao`, `debito_trabalhista`, `consulta_parcial`.
+Códigos de alerta: `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `tribunal_nao_consultado`, `acao_trabalhista`, `reu_em_cobranca`, `somente_autor`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`, `certidao_nao_emitida`, `comprovante_ausente`, `titular_falecido`, `divida_ativa_uniao`, `debito_trabalhista`, `consulta_parcial`.
 
 Na fonte criminal, `dados.resultado` pode ser `nada_consta`, `consta` ou `nao_emitida`. `nao_emitida` significa só que a certidão não saiu online, não que exista registro.
+
+### Andamentos dos processos (em segundo plano)
+
+Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "pendente", "total": 3 }` e o serviço completa depois, um processo de cada vez (15 a 50 s cada no DataJud, até `ANDAMENTOS_MAX_POR_ANALISE`, padrão 10). Consulte de novo `GET /v1/analises/{id}`:
+
+```json
+"andamentos": {
+  "situacao": "concluido",
+  "resumo": { "ativos": 1, "encerrados": 2, "indefinidos": 0, "falhas": 0, "naoConsultados": 0 },
+  "processos": {
+    "0001234-38.2025.8.19.0001": {
+      "situacao": "encerrado", "classe": "Procedimento do Juizado Especial Cível", "orgaoJulgador": "…", "sistema": "PJe",
+      "ajuizadoEm": "2024-01-09", "graus": ["JE"], "totalMovimentos": 113,
+      "ultimoMovimento": { "data": "2026-04-08T…Z", "nome": "Definitivo", "grau": "JE" }
+    }
+  }
+}
+```
+
+- `situacao` do bloco: `pendente`, `concluido` ou `parcial` (falha, limite do DataJud ou processos além do máximo).
+- `situacao` de cada processo: `ativo`, `encerrado`, `indefinida` (só há registro de 2º grau), `nao_encontrado` ou `falha`. É **estimada** pelos andamentos (baixa ou arquivamento definitivo no grau de origem, sem desarquivamento depois): orienta a leitura, não substitui certidão.
+- `POST /v1/analises/{id}/andamentos` repete a busca (ex.: ficou `parcial`). Exige autorização ainda válida e com `judicial`; senão, 403 `autorizacao_nao_permite`.
+
+Quando `cadastro` e `judicial` são pedidos juntos, a busca de processos pelo nome usa também o nome oficial da Receita (além do nome do termo). Partículas (`de`, `da`, `dos`…) são ignoradas na comparação.
 
 ## 3. Obter documentos
 
@@ -134,12 +159,12 @@ Na fonte criminal, `dados.resultado` pode ser `nada_consta`, `consta` ou `nao_em
 { "decisao": "conferida", "nota": "Conferido com a certidão e o cadastro." }
 ```
 
-`decisao`: `conferida` ou `contestada`. A nota é obrigatória e fica cifrada. O `X-Operador` precisa ser diferente de quem executou.
+`decisao`: `conferida` ou `contestada`. A nota é obrigatória e fica cifrada. O `X-Operador` precisa ser diferente de quem executou (maiúsculas e minúsculas não contam como diferença). O valor `sistema` é reservado às rotinas automáticas e é recusado.
 
 ## 5. Direitos do titular
 
-- `POST /v1/titulares/acesso` com `{"cpf": "…"}`: tudo o que existe sobre o CPF (autorizações e análises completas).
-- `POST /v1/titulares/eliminacao` com `{"cpf": "…"}`: apaga autorizações, análises e documentos do CPF. Fica na auditoria só o HMAC do CPF e a contagem.
+- `POST /v1/titulares/acesso` com `{"cpf": "…"}`: tudo o que existe sobre o CPF (autorizações, análises completas e processos monitorados).
+- `POST /v1/titulares/eliminacao` com `{"cpf": "…"}`: apaga autorizações, análises, documentos e processos monitorados do CPF. Fica na auditoria só o HMAC do CPF e a contagem.
 
 ## 6. Processo pelo número — `GET /v1/processos/{numero}`
 
@@ -147,18 +172,18 @@ Capa e andamentos de um processo, pela [API pública do DataJud](https://datajud
 
 **O DataJud não traz as partes** (nome, CPF). Serve para acompanhar um processo já conhecido, não para descobrir os processos de um CPF. Por isso a rota não exige autorização do titular. Toda consulta vai para a auditoria (`processo.consultado`, com o tribunal) e para as métricas (fonte `processo`).
 
-`{numero}`: os 20 dígitos do número CNJ, sem pontuação. O dígito verificador é conferido antes da chamada, e o tribunal sai do próprio número (`8.19` é TJRJ, `5.01` é TRT1, `4.02` é TRF2, `6.19` é TRE-RJ).
+`{numero}`: o número CNJ, com ou sem pontuação. Na auditoria fica só o HMAC do número, e o log de acesso não registra o caminho com o número. O dígito verificador é conferido antes da chamada, e o tribunal sai do próprio número (`8.19` é TJRJ, `5.01` é TRT1, `4.02` é TRF2, `6.19` é TRE-RJ).
 
 ```json
 {
-  "numeroCnj": "0007308-94.2025.8.19.0038",
+  "numeroCnj": "0001234-38.2025.8.19.0001",
   "tribunal": "TJRJ",
   "encontrado": true,
   "registros": [{
     "grau": "G1",
-    "classe": { "codigo": 1268, "nome": "Medidas Protetivas de urgência (Lei Maria da Penha) Criminal" },
-    "assuntos": [{ "codigo": 10949, "nome": "Violência Doméstica Contra a Mulher" }],
-    "orgaoJulgador": { "codigo": 63691, "nome": "NOVA IGUACU J VIO DOM FAM", "municipioIbge": 3303500 },
+    "classe": { "codigo": 7, "nome": "Procedimento Comum Cível" },
+    "assuntos": [{ "codigo": 10433, "nome": "Indenização por Dano Moral" }],
+    "orgaoJulgador": { "codigo": 12345, "nome": "CAPITAL 1 VARA CIVEL", "municipioIbge": 3304557 },
     "sistema": null,
     "formato": "Eletrônico",
     "dataAjuizamento": "2025-06-20",

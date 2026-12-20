@@ -109,28 +109,37 @@ O serviço cuida do resto: tempo limite (`signal`), validação da resposta, cif
 ### Processos no RJ, construção própria (judicial)
 
 - **Pelo CPF (Infosimples):** `tribunal/tjrj/processo-eproc` (`lista_processos`), `tribunal/trf2/processo-eproc` (`processos_lista`) e `tribunal/trt1/ceat` (só `conseguiu_emitir_certidao_negativa`). Código 612 = nenhum processo. Polo pelo nome do titular entre `autor` e `reu`; se não aparecer, "Não identificado".
-- **Pelo nome (DJEN):** `GET https://comunicaapi.pje.jus.br/api/v1/comunicacao?nomeParte=…&siglaTribunal=…&itensPorPagina=100`, sem data (a API devolve da mais recente para a mais antiga), até `DJEN_MAX_PAGINAS`. A busca da API é aproximada; ficam só os destinatários com nome **igual** ao do titular (acento e caixa ignorados). O texto da publicação não é guardado. Nome de uma palavra só é recusado.
+- **Pelo nome (DJEN):** `GET https://comunicaapi.pje.jus.br/api/v1/comunicacao?nomeParte=…&siglaTribunal=…&itensPorPagina=100`, sem data (a API devolve da mais recente para a mais antiga), até `DJEN_MAX_PAGINAS`. A busca da API é aproximada; ficam só os destinatários com nome **igual** ao do titular (acento, caixa e partículas como "de"/"da" ignorados), nas grafias do termo e da Receita. O texto da publicação não é guardado. Nome de uma palavra só é recusado.
 - **Justiça do Trabalho pelo nome é recusada no código** (Res. CNJ 121/2010, art. 4º, § 1º, II), mesmo que alguém configure.
 - **Limite do DJEN:** 20 requisições por janela, por IP. Sem nova tentativa automática nem troca de IP; 429 vira `limite_fornecedor` só naquele tribunal.
-- **Falha parcial:** cada parte aparece em `cobertura`; só quando todas falham a fonte inteira falha.
+- **Falha parcial:** cada parte aparece em `cobertura`; só quando todas falham a fonte inteira falha. Só o código 612 conta como "nenhum processo": um 200 sem a lista esperada vira `resposta_invalida` (cobrada), nunca um falso "nada consta".
+- **Comprovantes:** o link vem da resposta da Infosimples e é baixado só por HTTPS, nunca da própria máquina ou de rede interna, conferindo cada redirecionamento.
 
-#### Falha conhecida: TRF2 por CPF não achou processo existente (20/12/2026)
+#### Falha conhecida: busca por CPF deixou processos de fora (teste real, 20/12/2026)
 
-Teste com titular autorizado que tem processos conhecidos no RJ:
+Num teste com titular autorizado e processos conhecidos no RJ, repetido de ponta a ponta pela API (R$ 0,78, 14 s; andamentos pelo DataJud em seguida):
 
-| Processo | Achado pelo CPF (Infosimples) | Achado pelo nome (DJEN) |
+| Onde estava o processo | Pelo CPF (Infosimples) | Pelo nome (DJEN) |
 |---|---|---|
-| TRF2, numeração `5xxxxxx-…4.02.5101` (formato eproc), Juizado Especial Federal, ajuizado em 2023, **baixa definitiva em 2025** (DataJud: grau JE, sistema informado "Projudi") | **não** (`tribunal/trf2/processo-eproc` devolveu 612, "nada encontrado") | sim, titular como autora |
-| TJRJ, 2 processos `08xxxxx-…8.19.0206` (PJe), juizados especiais cíveis | não (esperado: o serviço só cobre o eproc do TJRJ) | sim |
-| TJRJ, processo contra operadora de telefonia citado pelo titular | não | não (provável: sem publicação no DJEN desde 2024, ou número/comarca diferentes; não verificado) |
+| TRF2, juizado especial federal, numeração de eproc, já com baixa definitiva (o DataJud informa o sistema como "Projudi") | **não achou** (`tribunal/trf2/processo-eproc` devolveu 612) | achou |
+| TJRJ no PJe (juizados especiais cíveis) | não achou (esperado: o serviço só cobre o eproc do TJRJ) | achou |
+| TJRJ, processo mais antigo citado pelo titular | não achou | não achou (provável: sem publicação no DJEN desde 2024; não verificado) |
 
-**O que se sabe:** a lista do TRF2 por CPF deixou de fora um processo real, do próprio TRF2 e em numeração de eproc. O DataJud confirma o processo e informa o sistema como Projudi, não eproc.
+- **Consequência:** "nenhum processo" pelo CPF **não** significa que não exista processo. Por isso o padrão recomendado é `PROCESSOS_RJ_DJEN=TJRJ,TRF2,TRE-RJ`.
+- **Hipóteses para o TRF2, não verificadas:** a consulta pública por CPF não lista processos baixados; os do juizado especial federal ficam em outra base; ou o CPF da parte autora não aparece nesses processos.
+- **A busca própria não substitui uma base histórica:** processo antigo sem publicação recente não aparece por nenhum dos dois meios.
 
-**Hipóteses, não verificadas:** (1) a consulta pública do eproc do TRF2 por CPF não lista processos baixados/arquivados; (2) processos do Juizado Especial Federal ficam em outro sistema ou em outra base de busca; (3) a consulta pública não mostra o CPF da parte autora nesses processos.
+#### Serviços da Infosimples testados e não integrados (20/12/2026)
 
-**Consequência:** "nenhum processo" no TRF2 pelo CPF **não** significa que não exista processo federal. O DJEN pelo nome achou este; por isso o padrão recomendado passa a ser incluir o TRF2 também na busca pelo nome (`PROCESSOS_RJ_DJEN=TJRJ,TRF2,TRE-RJ`).
+| Serviço | O que seria | Resultado do teste real |
+|---|---|---|
+| `tribunal/tjrj/processo` | consulta processual antiga do TJRJ por CPF (acervo fora do eproc) | recusado (607): exige `origem` e `comarca_regional`; não busca no estado inteiro de uma vez, e a documentação não lista os valores aceitos |
+| `tribunal/trf2/processo` | Balcão Jus do TRF2 por CPF | estourou o tempo (605, 85 s) |
+| `tribunal/trf2/certidao` | certidão de distribuição cível e criminal do TRF2, lista processos quando positiva | exige `birthdate`; não testado por falta da data. Candidato mais promissor para fechar a lacuna do TRF2: precisa de um teste com nascimento |
 
-**Para confirmar:** perguntar à Infosimples se `tribunal/trf2/processo-eproc` cobre processos baixados e o Juizado Especial Federal; repetir com outro titular que tenha processo federal ativo.
+Outros do catálogo (não testados) que cabem numa análise de credor: `receita-federal/pgfn/devedores` (valor da dívida ativa da União), `pge/rj/divida-ativa` (dívida ativa do Estado do RJ), `cnj/mandados-prisao`, `cnj/seeu/processos`, `tribunal/stj/certidao-negativa`. **Não existem** no catálogo: protesto em cartório (CENPROT/IEPTB), birôs de crédito (Serasa, SPC, Boa Vista), PJe do TJRJ por CPF, CADIN federal.
+
+**Pergunta para o suporte da Infosimples** (texto pronto): "Usamos `tribunal/trf2/processo-eproc` por CPF e recebemos 612 para um titular que tem processo no TRF2 (juizado especial federal, numeração 5xxxxxx-xx.2023.4.02.5101, com baixa definitiva em 2025). A consulta por CPF cobre processos baixados e os dos juizados especiais federais? Se não, qual serviço cobre (`tribunal/trf2/processo`, `tribunal/trf2/certidao`)? E no `tribunal/tjrj/processo`, quais valores `origem` e `comarca_regional` aceitam, e há como buscar em todas as comarcas de uma vez?"
 
 ### Escavador (judicial)
 

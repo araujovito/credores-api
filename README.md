@@ -11,7 +11,7 @@ Requer Node.js 22.13 ou mais novo. **Não há dependências externas**: nada de 
 ```bash
 cp .env.exemplo .env
 npm run chaves            # cole as três primeiras linhas no .env; entregue CHAVE_API ao sistema de origem
-npm test                  # 41 testes, incluindo fluxo HTTP e todos os adaptadores
+npm test                  # 55 testes, incluindo fluxo HTTP e todos os adaptadores
 npm start
 ```
 
@@ -65,7 +65,8 @@ src/
   datajud.js          DataJud (CNJ): processo pelo número CNJ, grátis, sem as partes
   djen.js             DJEN (CNJ): processos pelo nome da parte, grátis, sem CPF; recusa Justiça do Trabalho
   fornecedores/       contrato, base HTTP, Infosimples, processos-rj, Serpro, Escavador, genérico e simulador
-scripts/              gerar chaves, calcular custos
+scripts/              gerar chaves, calcular custos, backup, dashboard
+ops/                  unidades systemd (serviço e backup diário)
 docs/                 API, fornecedores, pontos jurídicos, modelo de preços
 test/                 node:test
 ```
@@ -76,12 +77,13 @@ test/                 node:test
 |---|---|
 | 1. Prova de conceito | Substituída por este serviço. Os cenários do protótipo viraram o simulador. |
 | 2. Aprovação e orçamento | Preços públicos levantados em [docs/CUSTOS.md](docs/CUSTOS.md). Pontos para a revisão jurídica em [docs/JURIDICO.md](docs/JURIDICO.md). A comparação de custos com a Jusfy roda com `npm run custos precos.json` depois de preencher as cotações em [docs/precos.modelo.json](docs/precos.modelo.json). |
-| 3. Integrações | Servidor, segurança, idempotência, tempo limite e auditoria prontos e testados. **Em uso com dado real, pela Infosimples:** cadastro (Receita/CPF), certidão criminal da PF e dívidas (PGFN + CNDT), a R$ 1,10 por análise. Escavador (processos) está pronto e espera credencial. **Busca de processos própria (RJ)** pronta: `FONTE_JUDICIAL=processos-rj` acha processos pelo CPF (TJRJ, TRF2, certidão do TRT1, ≈ R$ 0,78) e pelo nome no DJEN (TJRJ, TRE-RJ, grátis); **DataJud** (CNJ, grátis) mostra andamentos pelo número (`GET /v1/processos/{numero}`) e acompanha os processos do titular (`/v1/monitoramento`). Falta ver uma resposta real **com** processos. Roteiro e dimensionamento em [docs/ROTEIRO-PROCESSOS.md](docs/ROTEIRO-PROCESSOS.md). Serpro fica como alternativa de cadastro. Negativação (Serasa) não existe na Infosimples e depende de contrato. Ver [docs/FORNECEDORES.md](docs/FORNECEDORES.md). |
+| 3. Integrações | Servidor, segurança, idempotência, tempo limite e auditoria prontos e testados. **Em uso com dado real, pela Infosimples:** cadastro (Receita/CPF), certidão criminal da PF e dívidas (PGFN + CNDT), a R$ 1,10 por análise. Escavador (processos) está pronto e espera credencial. **Busca de processos própria (RJ)** pronta: `FONTE_JUDICIAL=processos-rj` acha processos pelo CPF (TJRJ, TRF2, certidão do TRT1, ≈ R$ 0,78) e pelo nome no DJEN (TJRJ, TRE-RJ, grátis); **DataJud** (CNJ, grátis) mostra andamentos pelo número (`GET /v1/processos/{numero}`) e acompanha os processos do titular (`/v1/monitoramento`). Depois da análise, o DataJud informa em segundo plano se cada processo está ativo ou encerrado. Testado de ponta a ponta com dado real em 20/12/2026: o DJEN achou processos que a busca por CPF não achou (ver "Falha conhecida" em docs/FORNECEDORES.md). Falta ver uma resposta real da Infosimples **com** processos. Roteiro e dimensionamento em [docs/ROTEIRO-PROCESSOS.md](docs/ROTEIRO-PROCESSOS.md). Serpro fica como alternativa de cadastro. Negativação (Serasa) não existe na Infosimples e depende de contrato. Ver [docs/FORNECEDORES.md](docs/FORNECEDORES.md). |
 | 4. Piloto | Roteiro em [docs/PILOTO.md](docs/PILOTO.md). `GET /v1/metricas` mede chamadas, falhas, tempo e custo informado por fornecedor, além de análises conferidas e contestadas. |
 
 ## Operação
 
 - O serviço escuta em `127.0.0.1` por padrão. Para outra máquina da rede chamar, ponha atrás de um proxy com HTTPS (o tráfego leva CPF) e ajuste `HOST`.
 - Guarde cópia de `CHAVE_CIFRA` e `CHAVE_HMAC` fora do servidor: sem a primeira os dados ficam ilegíveis, e sem a segunda não dá para achar registros por CPF.
-- O backup do banco (`dados/credores.db`) só tem valor junto com as chaves e continua sujeito aos prazos de retenção.
+- **Manter no ar:** `ops/credores.service` é uma unidade systemd de usuário que sobe a API e a reinicia se cair (instruções no próprio arquivo).
+- **Backup:** `npm run backup` faz uma cópia consistente do banco com o serviço no ar; `ops/credores-backup.timer` roda isso todo dia. A cópia só tem valor junto com as chaves (que não entram nela) e é apagada depois de `BACKUP_MANTER_DIAS` (padrão 7, nunca além da retenção das análises).
 - Para trocar a chave de API sem parar o serviço, ponha os dois hashes em `CHAVES_API_SHA256`, separados por vírgula, e depois remova o antigo.

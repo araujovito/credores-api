@@ -8,15 +8,17 @@ Este documento lista as decisões que o sistema **não toma sozinho** e mostra o
 |---|---|
 | Consulta só com autorização | Toda análise exige uma autorização registrada, dentro da validade, não revogada, cujo escopo cubra cada fonte pedida. Pedido fora do escopo é recusado e fica na auditoria. |
 | Prova da autorização | O termo assinado é guardado cifrado, com SHA-256, data de concessão, validade, finalidade e quem registrou. |
-| Minimização | Só vão ao fornecedor CPF, nome e, se informados, nascimento e nome da mãe. Listagens mostram CPF mascarado. |
+| Minimização | Ao fornecedor vão CPF e nome; nascimento, nome da mãe e UF de nascimento só para as fontes que identificam a pessoa por eles (cadastro e criminal). Ao DJEN (CNJ) vai **só o nome** (o do termo e, se diferente, o da Receita), nunca o CPF; ao DataJud (CNJ) vão só números de processo. Do DJEN ficam apenas processos em que uma parte tem o nome do titular; o texto das publicações e os demais nomes são descartados. Listagens mostram CPF mascarado. |
 | Segurança | CPF, nomes, resultados, documentos e notas de revisão cifrados (AES-256-GCM). Busca e auditoria usam HMAC do CPF. Banco com permissão só do dono do processo. |
 | Revisão humana | Toda análise nasce `pendente`. A revisão (`conferida` ou `contestada`, com nota) precisa ser feita por pessoa diferente de quem executou. O sistema não toma decisão sobre ninguém. |
 | Avisos ao revisor | Total parcial, duplicidade, homônimo, cobertura incompleta, falha de fonte, e o lembrete de que processo não comprova condenação. |
 | Acesso do titular | `POST /v1/titulares/acesso` devolve tudo o que existe sobre o CPF. |
-| Eliminação | `POST /v1/titulares/eliminacao` apaga tudo do CPF, com sobrescrita no SQLite (`secure_delete`). |
-| Revogação | Bloqueia novas consultas na hora. Exige decidir, a cada caso, se os resultados já obtidos são eliminados (`eliminarAnalises`). |
+| Eliminação | `POST /v1/titulares/eliminacao` apaga tudo do CPF (autorizações, análises, documentos, processos monitorados). O SQLite sobrescreve as páginas liberadas (`secure_delete`) e o arquivo de log é truncado; isso **não garante** apagamento físico em SSD, snapshots ou cópias de segurança, que têm prazo próprio (`BACKUP_MANTER_DIAS`, nunca maior que a retenção das análises). |
+| Revogação | Bloqueia novas consultas na hora, inclusive andamentos e monitoramento; uma análise que estava em curso no momento da revogação é descartada sem gravar.  Exige decidir, a cada caso, se os resultados já obtidos são eliminados (`eliminarAnalises`). |
 | Retenção | Expurgo automático a cada hora, pelos prazos abaixo. |
-| Auditoria | Registra quem fez o quê e quando, inclusive leituras e downloads, sem CPF. |
+| Auditoria | Registra quem fez o quê e quando, inclusive leituras e downloads, sem CPF e sem número de processo (só HMAC). |
+| Monitoramento | Acompanha andamentos só enquanto a autorização vale e cobre `judicial`; vencida ou revogada, é encerrado (pela verificação ou pelo expurgo horário). Número do processo e andamentos ficam cifrados. |
+| Teto de consultas | No máximo `MAX_ANALISES_POR_AUTORIZACAO_DIA` (padrão 10) análises novas por autorização em 24 h. |
 
 ## Decisões em aberto
 
@@ -32,3 +34,14 @@ Este documento lista as decisões que o sistema **não toma sozinho** e mostra o
 7. **Contratos com fornecedores**, que recebem CPF como operadores: confidencialidade, segurança, subcontratação, prazo de guarda do lado deles e aviso de incidente.
 8. **Encarregado (DPO) e resposta a incidente:** quem é o contato e qual o procedimento se uma chave ou o banco vazar. As chaves `CHAVE_CIFRA` e `CHAVE_HMAC` ficam fora do banco e precisam de cópia de segurança separada.
 9. **Uso do resultado:** o relatório serve de apoio a uma decisão humana. Registrar como o resultado pode e não pode ser usado, e o que acontece quando um dado é contestado.
+10. **Processos achados só pelo nome (possível homônimo):** ficam guardados cifrados pelo prazo das análises, marcados para conferência, e seus andamentos são consultados no DataJud. Podem ser de outra pessoa com o mesmo nome. Definir se o prazo deve ser menor ou se devem ser descartados depois da revisão.
+11. **Processos criminais encerrados:** a Resolução CNJ 121/2010 (art. 4º, § 1º, I) restringe a consulta pública deles ao número do processo. O DJEN não informa se um processo criminal terminou; hoje a separação fica com a revisão humana.
+12. **Auditoria depois da eliminação:** a trilha mantém, pelo prazo da auditoria, o HMAC do CPF e quais fontes foram consultadas (inclusive `criminal`). Quem tiver a `CHAVE_HMAC` e um CPF candidato consegue confirmar que a pessoa foi analisada. É o registro que comprova a eliminação; definir se o prazo é adequado.
+13. **`idOperacao` e `X-Operador`** são definidos pelo sistema de origem e ficam em claro (banco e log): não podem conter CPF nem nome do titular.
+
+## Limitações técnicas conhecidas (revisão de 20/12/2026)
+
+- **Dados do consentimento não são autenticados no banco:** escopos, datas e a marca de revogação ficam em colunas em claro. Quem conseguir **escrever** no arquivo do banco, mesmo sem as chaves, poderia reativar uma autorização revogada ou ampliar o escopo. Proteção hoje: permissão do arquivo só para o dono do processo. Correção possível: selo HMAC por linha.
+- **`X-Operador` é declarado por quem chama:** com uma única chave de API, a regra "revisor diferente do executor" depende de o sistema de origem informar o usuário certo (item 6).
+- **Sem troca de chave de cifra em funcionamento:** os dados não levam identificador da chave; trocar `CHAVE_CIFRA` exige recifrar o banco.
+
