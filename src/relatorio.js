@@ -45,6 +45,8 @@ function processoHtml(p, extra = {}) {
       <p>${ident ? selo(rotulo(IDENTIDADE, ident.conclusao)) : (p.revisarIdentidade ? selo(IDENTIDADE.sem_sinal) : '')}
          ${extra.situacao ? selo(rotulo(SITUACAO, extra.situacao)) : selo(['neutro', 'Situação ainda não consultada'])}
          ${p.naoDeclarado ? selo(['aviso', 'Não declarado pelo titular']) : ''}</p>
+      ${extra.resumo?.texto ? `<p class="resumo">${esc(extra.resumo.texto)}</p>` : ''}
+      ${extra.resumo?.desfecho?.trecho ? `<p class="meta">Trecho que baseou o desfecho estimado${extra.resumo.desfecho.documento ? ` (${esc(extra.resumo.desfecho.documento)})` : ''}: “${esc(extra.resumo.desfecho.trecho)}”</p>` : ''}
       <table>${linhas.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join('')}</table>
       ${extra.erroPublicacoes ? `<p class="meta">Publicações e conferência de identidade não obtidas (${esc(extra.erroPublicacoes)}): repetir a busca de andamentos.</p>` : ''}
       ${publicacoes ? `<h4>Decisões e despachos publicados (${Number(extra.totalPublicacoes ?? (extra.publicacoes ?? []).length) || 0}${extra.publicacoesParciais ? ' ou mais' : ''} no diário; os mais recentes abaixo)</h4>${publicacoes}` : ''}
@@ -100,6 +102,7 @@ ${(a.alertas ?? []).length ? `<ul class="alertas">${a.alertas.map(x => `<li><str
   .processo { border: 1px solid #d0d7de; border-radius: 6px; padding: .8rem 1rem; margin: .8rem 0; break-inside: avoid; }
   .selo { display: inline-block; padding: 0 .5rem; border-radius: 1rem; font-size: .8rem; border: 1px solid; margin-right: .3rem; }
   .ok { color: #1a7f37; } .aviso { color: #9a6700; } .erro { color: #cf222e; } .neutro { color: #57606a; }
+  .resumo { margin: .5rem 0; font-size: 1rem; }
   ul.alertas li { margin: .2rem 0; } pre { white-space: pre-wrap; font: 13px/1.45 ui-monospace, monospace; background: #f6f8fa; padding: .6rem; border-radius: 6px; }
   .meta, footer { color: #57606a; font-size: .85rem; } footer { margin-top: 2.5rem; border-top: 1px solid #d0d7de; padding-top: .6rem; }
   @media print { details { display: block; } details > summary { font-weight: 600; } }
@@ -122,7 +125,7 @@ ${j ? grupo('Processos em que o titular é réu', j.reu) + grupo('Processos em q
 ${cobertura ? `<h2>Onde foi procurado</h2><table><tr><th>Tribunal</th><th>Busca</th><th>Resultado</th><th>Achados na busca</th></tr>${cobertura}</table>${a.homonimosDescartados ? '<p class="meta">Os achados são os da busca, antes dos descartes de homônimo.</p>' : ''}` : ''}
 
 <footer>
-  <p>Processo judicial não é condenação. A situação de cada processo é estimada pelos andamentos do DataJud e não vale como certidão. O texto das decisões vem do Diário de Justiça Eletrônico Nacional e cobre só o que foi publicado; petições e documentos dos autos não aparecem. Processo achado só pelo nome pode ser de homônimo até ser confirmado.</p>
+  <p>Processo judicial não é condenação. O resumo e o desfecho de cada processo são montados automaticamente a partir dos andamentos e do texto publicado: são estimativas, a conferir na decisão. A situação de cada processo é estimada pelos andamentos do DataJud e não vale como certidão. O texto das decisões vem do Diário de Justiça Eletrônico Nacional e cobre só o que foi publicado; petições e documentos dos autos não aparecem. Processo achado só pelo nome pode ser de homônimo até ser confirmado.</p>
   <p>Documento interno, com dados pessoais: uso restrito à finalidade do termo de autorização.</p>
 </footer>
 </body></html>`

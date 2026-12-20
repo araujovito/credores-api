@@ -188,6 +188,24 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 - Alvo de requisição malformado: 400 `url_invalida`.
 - A repetição de andamentos consulta primeiro quem nunca foi consultado e encerra a rodada depois de três erros seguidos da mesma fonte.
 
+**Resumo de cada processo** — em `andamentos.processos[numero].resumo`
+
+Montado automaticamente com o que a análise já guarda (nada é buscado a mais e nenhum arquivo dos autos é baixado):
+
+```json
+{
+  "texto": "Procedimento do Juizado Especial Cível sobre Indenização por Dano Moral, em 2º Juizado Especial Cível (TJRJ), ajuizado em 03/2024. O titular é quem entrou com a ação (autor); do outro lado: BANCO UM S.A.. O processo está encerrado; último andamento em 01/02/2025: Baixa Definitiva. Desfecho estimado: pedido procedente, em princípio a favor do titular (decisão publicada em 12/11/2024).",
+  "contraparte": ["BANCO UM S.A."],
+  "desfecho": { "tipo": "procedente", "rotulo": "Pedido procedente", "paraOTitular": "favoravel", "base": "publicacao", "data": "2024-11-12", "documento": "Sentença", "trecho": "…Ante o exposto, JULGO PROCEDENTE o pedido…" }
+}
+```
+
+- `desfecho.tipo`: `acordo`, `desistencia`, `procedente`, `procedente_em_parte`, `improcedente`, `execucao_extinta`, `extinto_sem_merito`. Ausente quando nenhuma decisão lida traz expressão reconhecível.
+- `desfecho.paraOTitular`: `favoravel`, `desfavoravel`, `parcial` ou `indefinido`, pela posição do titular (autor ou réu). Só `procedente`, `improcedente` e `procedente_em_parte` têm leitura direta.
+- `desfecho.base`: `publicacao` (texto do diário, com `trecho`) ou `andamento` (nome do último andamento do DataJud, sem trecho).
+- **É estimativa** por expressões usuais de sentença; vale a decisão mais recente entre as guardadas (`PUBLICACOES_MAX_POR_PROCESSO`). Sem `PUBLICACOES_DJEN`, o desfecho só sai pelo andamento.
+- No acesso do titular, o resumo de processo não confirmado é omitido (traz o nome da outra parte).
+
 **Relatório para leitura** — `GET /v1/analises/{id}/relatorio`
 
 Devolve a mesma análise como uma página HTML (sem script e sem recurso externo), para quem revisa: alertas, o que cada fonte devolveu (nome e situação na Receita, resultado da certidão criminal, lista de negativações com valor, dívida ativa e débitos trabalhistas), cada processo com identidade, situação, partes, assunto, último andamento e o texto das decisões publicadas, e onde foi procurado. Imprime bem (Ctrl+P gera o PDF). A leitura é auditada como a da análise. Exemplo: `curl -H "Authorization: Bearer $CHAVE" -H "X-Operador: ana" http://127.0.0.1:8080/v1/analises/<id>/relatorio > analise.html`.

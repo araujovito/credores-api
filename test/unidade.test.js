@@ -212,3 +212,37 @@ test('banco: arquivo criado por versão anterior é migrado ao abrir, sem perder
     assert.equal(fsN.statSync(arquivo).mode & 0o777, 0o600)
   } finally { fsN.rmSync(pasta, { recursive: true, force: true }) }
 })
+
+test('resumo do processo: quem está de cada lado, situação e desfecho estimado com o trecho que o baseou', () => {
+  const { resumirProcessoEmTexto, desfechoDe } = require('../src/resumo-processo')
+  const p = { numeroCnj: '5001111-52.2025.8.19.0001', tribunal: 'TJRJ', polo: 'Autor', classe: 'Procedimento do Juizado Especial Cível' }
+  const extra = {
+    situacao: 'encerrado', assuntos: ['Indenização por Dano Moral', 'Bancários'], orgaoJulgador: '2º Juizado Especial Cível', ajuizadoEm: '2024-03-10T12:00:00.000Z',
+    ultimoMovimento: { data: '2025-02-01T10:00:00.000Z', nome: 'Baixa Definitiva' },
+    partes: [{ nome: 'MARINA EXEMPLO', polo: 'Autor' }, { nome: 'BANCO UM S.A.', polo: 'Réu' }, { nome: 'Marina  Exemplo', polo: 'Autor' }],
+    publicacoes: [{ data: '2025-01-20', documento: 'Despacho', texto: 'Arquivem-se.' },
+      { data: '2024-11-12', documento: 'Sentença', texto: 'Vistos. Ante o exposto, JULGO PROCEDENTE o pedido para condenar o réu ao pagamento de R$ 5.000,00 a título de danos morais.' }],
+  }
+  const r = resumirProcessoEmTexto(p, extra, ['Marina Exemplo'])
+  assert.equal(r.texto, 'Procedimento do Juizado Especial Cível sobre Indenização por Dano Moral; Bancários, em 2º Juizado Especial Cível (TJRJ), ajuizado em 03/2024. ' +
+    'O titular é quem entrou com a ação (autor); do outro lado: BANCO UM S.A.. O processo está encerrado; último andamento em 01/02/2025: Baixa Definitiva. ' +
+    'Desfecho estimado: pedido procedente, em princípio a favor do titular (decisão publicada em 12/11/2024).')
+  assert.deepEqual(r.contraparte, ['BANCO UM S.A.'])
+  assert.equal(r.desfecho.tipo, 'procedente')
+  assert.ok(r.desfecho.trecho.includes('JULGO PROCEDENTE o pedido') && r.desfecho.trecho.includes('R$ 5.000,00'))
+  // O mesmo desfecho pesa ao contrário quando o titular é réu.
+  assert.equal(resumirProcessoEmTexto({ ...p, polo: 'Réu' }, extra, ['Marina Exemplo']).desfecho.paraOTitular, 'desfavoravel')
+  const d = (texto, polo = 'Autor') => desfechoDe([{ data: '2025-01-01', texto }], null, polo)?.tipo
+  assert.equal(d('HOMOLOGO, por sentença, o acordo celebrado entre as partes.'), 'acordo')
+  assert.equal(d('Homologo a desistência da ação.'), 'desistencia')
+  assert.equal(d('JULGO PARCIALMENTE PROCEDENTES os pedidos'), 'procedente_em_parte')
+  assert.equal(d('julgo improcedentes os pedidos autorais'), 'improcedente')
+  assert.equal(d('JULGO EXTINTA A EXECUÇÃO, na forma do art. 924, II, do CPC.'), 'execucao_extinta')
+  assert.equal(d('JULGO EXTINTO o processo, sem resolução do mérito, na forma do art. 485, VI.'), 'extinto_sem_merito')
+  assert.equal(d('Intime-se a parte autora para se manifestar em 5 dias.'), undefined)
+  // Sem texto publicado, vale o nome do último andamento; sem nada, não inventa desfecho.
+  assert.equal(desfechoDe([], { data: '2025-01-01', nome: 'Homologação de Transação' }, 'Réu').base, 'andamento')
+  const vazio = resumirProcessoEmTexto({ numeroCnj: 'x', tribunal: 'TRF2', polo: 'Não informado' }, {}, [])
+  assert.equal(vazio.desfecho, undefined)
+  assert.equal(vazio.texto, 'Processo (TRF2). O titular aparece como "Não informado".')
+})

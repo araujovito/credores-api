@@ -11,6 +11,7 @@ const { consolidar } = require('./consolidar')
 const { criarDatajud, analisarNumeroCnj, numeroCnjValido, resumirProcesso } = require('./datajud')
 const { criarDjen } = require('./djen')
 const { avaliarIdentidades, soDigitos } = require('./identidade')
+const { resumirProcessoEmTexto } = require('./resumo-processo')
 
 class ErroServico extends Error {
   constructor(status, codigo, mensagem) { super(mensagem); this.status = status; this.codigo = codigo }
@@ -397,7 +398,13 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const titular = titularDaAnalise(id, r)
     const identidades = avaliarIdentidades(r.fontes.judicial.dados.processos, r.andamentos?.processos, r.identidades, titular.nomes, titular.declarados)
     const porDigitos = new Map(Object.entries(identidades).map(([n, v]) => [soDigitos(n), v]))
-    const andamentos = r.andamentos && { ...r.andamentos, processos: Object.fromEntries(Object.entries(r.andamentos.processos ?? {}).map(([n, v]) => [n, porDigitos.has(soDigitos(n)) ? { ...v, identidade: porDigitos.get(soDigitos(n)) } : v])) }
+    // Resumo em texto de cada processo, refeito a cada gravação com o que já está guardado.
+    const daLista = new Map(r.fontes.judicial.dados.processos.map(p => [soDigitos(p.numeroCnj), p]))
+    const andamentos = r.andamentos && { ...r.andamentos, processos: Object.fromEntries(Object.entries(r.andamentos.processos ?? {}).map(([n, v]) => {
+      const d = soDigitos(n)
+      const comIdentidade = porDigitos.has(d) ? { ...v, identidade: porDigitos.get(d) } : v
+      return [n, daLista.has(d) ? { ...comIdentidade, resumo: resumirProcessoEmTexto(daLista.get(d), v, titular.nomes) } : comIdentidade]
+    })) }
     const { resumo, alertas } = consolidar(r.fontes, titular.nome, identidades)
     return { ...r, ...(andamentos ? { andamentos } : {}), resumo, alertas }
   }
@@ -777,7 +784,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     // não vão as partes, os advogados nem o texto das decisões desses processos.
     const semTerceiros = a => (!a.andamentos?.processos ? a : { ...a, andamentos: { ...a.andamentos, processos: Object.fromEntries(Object.entries(a.andamentos.processos).map(([n, v]) => {
       if (v.identidade?.conclusao === 'confirmado') return [n, v]
-      const { partes, advogados, publicacoes, ...resto } = v
+      const { partes, advogados, publicacoes, resumo, ...resto } = v
       const { advogadoEmComum, ...identidade } = resto.identidade ?? {}
       return [n, { ...resto, ...(resto.identidade ? { identidade } : {}), terceirosOmitidos: true }]
     })) } })

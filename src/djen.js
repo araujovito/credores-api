@@ -40,13 +40,16 @@ const ENTIDADES = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
 const MAX_BRUTO = 200_000
 function semBlocos(s, tag) {
   // Remove <script>…</script> e <style>…</style> por busca simples (linear).
-  let saida = '', pos = 0
+  const partes = []
+  let pos = 0, semFechamento = false
   const baixo = s.toLowerCase()
   for (;;) {
     const ini = baixo.indexOf(`<${tag}`, pos)
-    if (ini < 0) return saida + s.slice(pos)
-    const fim = baixo.indexOf(`</${tag}`, ini)
-    saida += s.slice(pos, ini) + ' '
+    if (ini < 0) { partes.push(s.slice(pos)); return partes.join('') }
+    // Depois da primeira abertura sem fechamento não há mais fechamento adiante: não procurar de novo (senão fica quadrático).
+    const fim = semFechamento ? -1 : baixo.indexOf(`</${tag}`, ini)
+    if (fim < 0) semFechamento = true
+    partes.push(s.slice(pos, ini), ' ')
     // Sem fechamento: sai só a abertura; o texto que vem depois continua valendo.
     if (fim < 0) { pos = ini + tag.length + 1; continue }
     const fecha = baixo.indexOf('>', fim)
