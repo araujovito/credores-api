@@ -462,3 +462,40 @@ test('RJ: uma lista do TCU fora do ar não apaga o registro achado em outra; sem
     assert.deepEqual([c.situacao, c.erro], ['falha', 'http_503'])
   } finally { await fechar(f.s); await fechar(tcu) }
 })
+
+test('RJ (BRASIL): tribunal e polo vêm da origem; sigla que não é texto não derruba; falha na segunda grafia mantém o achado', async () => {
+  const RJ = cnj('0100237', '2024', '8', '19', '0001'), OUTRO = cnj('0100238', '2024', '8', '19', '0001')
+  let modo = 'normal'
+  const pedidos = []
+  const s = http.createServer((req, res) => {
+    const q = Object.fromEntries(new URL(req.url, 'http://x').searchParams)
+    pedidos.push(q)
+    res.setHeader('content-type', 'application/json')
+    if (modo === 'segunda-falha' && pedidos.length > 1) { res.statusCode = 429; return res.end('{}') }
+    if (modo === 'repetida') return res.end(JSON.stringify({ status: 'success', count: 250, items: Array.from({ length: 100 }, (_, i) => ({ ...publicacao(RJ, 'TJRJ', [['MARINA EXEMPLO', 'P']]), id: i })) }))
+    const itens = [
+      // Recurso no tribunal superior, mais recente e com o polo invertido: não toma o lugar da origem.
+      { ...publicacao(RJ, 'STJ', [['MARINA EXEMPLO', 'A']], '2026-06-01'), id: 1 },
+      { ...publicacao(RJ, 'TJRJ', [['MARINA EXEMPLO', 'P']], '2024-05-01'), id: 2 },
+      { ...publicacao(OUTRO, ['TJRJ'], [['MARINA EXEMPLO', 'P']]), id: 3 },
+    ]
+    res.end(JSON.stringify({ status: 'success', count: itens.length, items: itens }))
+  })
+  const url = await ouvir(s)
+  const novo = () => processosRj.criar({ env: { INFOSIMPLES_TOKEN: 'tk', DJEN_URL: url, PROCESSOS_RJ_CPF: '', PROCESSOS_RJ_DJEN: 'BRASIL' } })
+  try {
+    let r = validarResposta('judicial', await novo().consultar({ cpf: '52998224725', nome: 'Marina Exemplo' }), 1e6)
+    assert.deepEqual(r.dados.processos.map(p => [p.numeroCnj, p.tribunal, p.polo]).sort(), [[RJ, 'TJRJ', 'Réu'], [OUTRO, 'TJRJ', 'Réu']].sort())
+    // Duas grafias: a segunda recebe 429; fica o que a primeira achou, marcado como incompleto.
+    modo = 'segunda-falha'; pedidos.length = 0
+    r = validarResposta('judicial', await novo().consultar({ cpf: '52998224725', nome: 'Marina Exemplo', nomes: ['Marina Souza Exemplo'] }), 1e6)
+    assert.equal(r.dados.processos.length, 2)
+    assert.equal(r.dados.completo, false)
+    assert.equal(r.dados.cobertura[0].situacao, 'ok')
+    // Servidor que repete a mesma página: não conta como lista completa.
+    modo = 'repetida'; pedidos.length = 0
+    r = validarResposta('judicial', await novo().consultar({ cpf: '52998224725', nome: 'Marina Exemplo' }), 1e6)
+    assert.equal(r.dados.completo, false)
+    assert.equal(pedidos.length, 2, 'parou na página repetida')
+  } finally { await fechar(s) }
+})

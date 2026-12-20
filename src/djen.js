@@ -19,6 +19,7 @@ const { sha256 } = require('./cripto')
 // tribunal listado na configuração. Ver docs/JURIDICO.md, item 15.
 const { sinaisNoTexto, ocultarCpfsDeTerceiros } = require('./identidade')
 const { desfechoDe } = require('./resumo-processo')
+const { analisarNumeroCnj } = require('./datajud')
 const { exigirUrlSegura, requisitar, lerJson } = require('./fornecedores/http')
 const { ErroFonte } = require('./fornecedores/contrato')
 const { chaveNome } = require('./cpf')
@@ -84,13 +85,15 @@ function criarDjen(env = {}) {
   // destinatário tem o nome procurado (acentos, caixa e partículas ignorados).
   // A busca do DJEN é aproximada: os demais nomes são descartados em memória.
   // aceitos: outras grafias do mesmo titular (ex.: nome do termo e da Receita).
-  async function buscarPorNome(nome, tribunal, { signal, aceitos = [] } = {}) {
+  // tetoPaginas: quem chama com mais de uma grafia divide as páginas, para não gastar a janela de 20 requisições só na busca.
+  async function buscarPorNome(nome, tribunal, { signal, aceitos = [], tetoPaginas = maxPaginas } = {}) {
     exigirTribunaisPermitidos([tribunal])
     if (chaveNome(nome).split(' ').length < 2) throw new ErroFonte('nome_insuficiente')
     const alvos = new Set([nome, ...aceitos].map(chaveNome).filter(c => c.split(' ').length >= 2))
     const processos = new Map()
     let pagina = 1, completo = false, lidos = 0
-    while (pagina <= maxPaginas) {
+    const vistos = new Set()
+    while (pagina <= Math.min(maxPaginas, Math.max(1, tetoPaginas))) {
       const url = new URL('/api/v1/comunicacao', base)
       url.searchParams.set('nomeParte', nome)
       // BRASIL = sem filtro de tribunal: uma consulta só cobre todos os tribunais do diário.
@@ -99,8 +102,14 @@ function criarDjen(env = {}) {
       url.searchParams.set('pagina', String(pagina))
       const j = await lerJson(await requisitar(url, { cabecalhos: { 'user-agent': 'credores-api/1.0' }, signal }))
       if (!Array.isArray(j?.items)) throw new ErroFonte('resposta_invalida')
+      let novos = 0
       for (const item of j.items) {
         if (!item || typeof item !== 'object') continue
+        // Página repetida pelo servidor não conta como lida de novo.
+        const idItem = ['string', 'number'].includes(typeof item.id) ? String(item.id) : null
+        if (idItem && vistos.has(idItem)) continue
+        if (idItem) vistos.add(idItem)
+        novos++
         const numero = texto(item.numeroprocessocommascara, 30)
         if (!numero) continue
         const destinatarios = Array.isArray(item.destinatarios) ? item.destinatarios : []
@@ -108,10 +117,16 @@ function criarDjen(env = {}) {
         if (!meu) continue
         const anterior = processos.get(numero)
         const data = texto(item.data_disponibilizacao, 10)
-        if (anterior && (anterior.ultimaPublicacao || '') >= (data || '')) continue
+        // Tribunal e polo vêm de publicação do tribunal de origem do número; a de tribunal superior (recurso,
+        // em que o polo pode vir invertido) só vale enquanto não houver uma da origem.
+        const sigla = typeof item.siglaTribunal === 'string' && /^[A-Z0-9-]{2,10}$/.test(item.siglaTribunal) && item.siglaTribunal !== 'BRASIL' ? item.siglaTribunal : null
+        const origem = analisarNumeroCnj(numero).tribunal ?? null
+        const daOrigem = Boolean(origem) && sigla === origem
+        if (anterior && ((anterior.daOrigem && !daOrigem) || (anterior.daOrigem === daOrigem && (anterior.ultimaPublicacao || '') >= (data || '')))) continue
         processos.set(numero, {
           numeroCnj: numero,
-          tribunal: tribunal !== 'BRASIL' ? tribunal : /^[A-Z0-9-]{2,10}$/.test(String(item.siglaTribunal)) ? item.siglaTribunal : 'Não informado',
+          tribunal: tribunal !== 'BRASIL' ? tribunal : origem ?? sigla ?? 'Não informado',
+          daOrigem,
           polo: poloDe(meu.polo),
           ...(texto(item.nomeClasse) ? { classe: texto(item.nomeClasse) } : {}),
           ...(texto(item.nomeOrgao) ? { orgao: texto(item.nomeOrgao) } : {}),
@@ -123,11 +138,13 @@ function criarDjen(env = {}) {
       // Fim da lista: página vazia ou, quando a API informa o total, total alcançado
       // (o total é limitado a 10.000 pela API: nesse teto a lista nunca conta como completa).
       const total = Number.isInteger(j.count) ? j.count : null
-      lidos += j.items.length
-      if (!j.items.length || (total !== null ? lidos >= total && total < 10000 : j.items.length < 100)) { completo = true; break }
+      lidos += novos
+      // Página sem nada novo (vazia ou repetida) encerra; só é "completo" se o total informado foi alcançado.
+      if (!novos) { completo = total === null ? !j.items.length : lidos >= total && total < 10000; break }
+      if (total !== null ? lidos >= total && total < 10000 : j.items.length < 100) { completo = true; break }
       pagina++
     }
-    return { completo, processos: [...processos.values()] }
+    return { completo, processos: [...processos.values()].map(({ daOrigem, ...p }) => p) }
   }
 
   // Publicações de UM processo, pelo número: partes (quem processa quem) e o

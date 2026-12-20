@@ -164,7 +164,13 @@ function criar({ env }) {
       const grafias = [...new Map([nome, ...(nomes || [])].filter(Boolean).map(n => [chaveNome(n), n])).values()].slice(0, 2)
       async function porNomeNoDjen(tribunal) {
         const partes = []
-        for (const g of grafias) partes.push(await djen.buscarPorNome(g, tribunal, { signal, aceitos: grafias }))
+        // Com duas grafias, as páginas são divididas; se a segunda falhar, fica o que a primeira achou, como incompleto.
+        for (const g of grafias) {
+          try { partes.push(await djen.buscarPorNome(g, tribunal, { signal, aceitos: grafias, tetoPaginas: Math.floor(8 / grafias.length) })) } catch (e) {
+            if (!partes.length) throw e
+            partes.push({ completo: false, processos: [] })
+          }
+        }
         const juntos = new Map()
         for (const p of partes.flatMap(x => x.processos)) {
           const a = juntos.get(p.numeroCnj)
@@ -208,7 +214,10 @@ function criar({ env }) {
           if (!anterior) processos.set(chave, { ...p, origens: [t.meio] })
           else if (!anterior.origens.includes(t.meio)) {
             anterior.origens.push(t.meio)
-            if (p.identificadoPor === 'cpf') processos.set(chave, { ...anterior, ...p, origens: anterior.origens })
+            // Polo e nome da parte: o CPF nem sempre identifica o lado; aí vale o que o diário informou.
+            const [doCpf, doNome] = p.identificadoPor === 'cpf' ? [p, anterior] : [anterior, p]
+            const semPolo = !['Autor', 'Réu'].includes(doCpf.polo) && ['Autor', 'Réu'].includes(doNome.polo)
+            processos.set(chave, { ...(p.identificadoPor === 'cpf' ? { ...anterior, ...p } : anterior), ...(semPolo ? { polo: doNome.polo, ...(doNome.parteNome ? { parteNome: doNome.parteNome } : {}) } : {}), origens: anterior.origens })
           }
         }
       })
