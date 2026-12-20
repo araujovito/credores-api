@@ -182,6 +182,7 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 - **Processos declarados pelo titular.** No registro da autorização, o campo opcional `processosDeclarados` (até 50 números CNJ) guarda o que o próprio titular declarou no termo. Na análise: o declarado que as buscas acharem fica `confirmado`; o declarado que nenhuma busca achar **entra assim mesmo** (`identificadoPor: "declaracao"`, alerta `declarado_nao_encontrado`) e ganha andamentos e publicações; o que for achado fora da lista sai com `naoDeclarado: true` e alerta `processo_nao_declarado` (omissão ou homônimo). Processo declarado não pode ser descartado como homônimo (409 `declarado_pelo_titular`).
 - Alerta `nome_curto`: houve busca pelo nome e o nome mais longo do titular (termo ou Receita) tem até duas palavras, fora de/da/dos: chance alta de homônimo.
 - `processosDeclarados` aceita qualquer número CNJ com dígito verificador correto, inclusive de tribunal que o DataJud não cobre (STF): esse entra na análise sem andamentos. Se a consulta judicial falhar, sai o alerta `declarados_nao_analisados`.
+- `resumo.judicial.cobertura[].quantidade` é o que cada busca achou, **antes** dos descartes de homônimo; `resumo.judicial.quantidade` é o que ficou.
 - A repetição de andamentos consulta primeiro quem nunca foi consultado e encerra a rodada depois de três erros seguidos da mesma fonte.
 
 **Relatório para leitura** — `GET /v1/analises/{id}/relatorio`
