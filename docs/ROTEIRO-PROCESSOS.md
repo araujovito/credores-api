@@ -166,6 +166,28 @@ Esses números são **teto**: o mesmo processo aparece em vários dias, e uma ba
 
 Menos de 1 minuto por dia. Uma carga retroativa de 1 ano seriam ≈ 240 downloads (≈ 10 GB) e ≈ 2 h de processamento.
 
+**Todo o histórico disponível, RJ e Brasil** (medido em 20/12/2026):
+
+*DJEN, desde a adesão de cada tribunal.* O DJEN é recente: no RJ, TRT1 publica desde meados de 2024, TJRJ desde o fim de 2024 e TRF2, com volume pleno, desde junho de 2025 (sondagem trimestral dos cadernos). O Brasil publicou 1.183.945 comunicações (992 MB compactados) em 10/11/2026, somando os 93 tribunais; um dia só, com variação provável de ±30%.
+
+| Escopo | Publicações | Base A | Base B | Cadernos |
+|---|---|---|---|---|
+| RJ (TJRJ + TRF2), tudo desde a adesão | 30 mi | 10 GB | 76 GB | 19 GB |
+| + TRT1 | +13 mi | +4 GB | +37 GB | +8 GB |
+| Brasil, por ano | 284 mi | 93 GB | 0,8 TB | 238 GB |
+| Brasil, ~2 anos (teto) | 568 mi | 187 GB | 1,7 TB | 476 GB |
+
+Processamento Brasil: ≈ 6 min/dia para baixar e 1,5 (A) a 5,5 min (B) para indexar; carga retroativa de 2 anos ≈ 4 dias contínuos. A base B do Brasil (busca textual em 1,7 TB) já pede servidor dedicado e motor de busca próprio, não SQLite (estimativa, não medido nessa escala).
+
+*DataJud, todos os processos (sem as partes).* Contagem de registros por índice (`track_total_hits`), tamanho médio de uma amostra de 20 registros por índice, JSON como a API devolve:
+
+| Escopo | Registros (processo × grau) | JSON bruto |
+|---|---|---|
+| RJ: TJRJ 24,2 mi; TRF2 4,6 mi; TRT1 2,7 mi; TRE-RJ 0,2 mi | 31,7 mi | ≈ 385 GB |
+| Brasil (90 índices; TRE-DF falhou) | 366 mi | ≈ 5,3 TB |
+
+O tamanho médio vem de amostras pequenas e varia muito (TRT1 ≈ 50 KB por registro, TRF2 ≈ 2,7 KB): ordem de grandeza, não medida exata. Baixar tudo, a ≈ 30 s por página de até 10 mil registros (limite de página não verificado), levaria ≈ 1 dia para o RJ e ≈ 2 semanas para o Brasil, sem contar o limite de requisições. **E não resolve a descoberta por CPF**, porque o DataJud não tem as partes: só serve combinado com os nomes do DJEN.
+
 **Conclusão:** espaço e processamento não são o obstáculo; cabem num servidor comum. A base A de 5 anos tem o tamanho de um pendrive. O que pesa na Fase 4 é a **LGPD**: a base guardaria nome e processos de cerca de 15 milhões de publicações por ano de pessoas que não autorizaram nada. A base B ainda guarda o teor das decisões.
 
 ## 5. O que não será feito
