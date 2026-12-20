@@ -3,9 +3,9 @@
 //
 // A busca por nome traz homônimos. Três fontes de evidência, nenhuma delas
 // prova sozinha, exceto as duas primeiras de "confirmado":
-//   confirmado         identificado pelo CPF na origem; CPF completo do titular
-//                      no texto de uma publicação do processo; ou conferido por
-//                      uma pessoa na revisão.
+//   confirmado         identificado pelo CPF na origem; declarado pelo próprio
+//                      titular no termo; CPF completo do titular no texto de uma
+//                      publicação do processo; ou conferido por uma pessoa na revisão.
 //   provavel           CPF mascarado compatível no texto (***.456.789-**), ou
 //                      advogado em comum com um processo confirmado.
 //   homonimo_provavel  junto do nome aparece o CPF de outra pessoa.
@@ -52,8 +52,10 @@ function sinaisNoTexto(textos, cpf, nomes) {
 }
 
 // processos: lista da fonte judicial; enriquecidos: { numero: { partes?, advogados?, cpfNoTexto?, outroCpfJuntoAoNome? } };
-// decisoes: { numero: { decisao: 'titular' } } (revisão); nomes: grafias do titular.
-function avaliarIdentidades(processos, enriquecidos = {}, decisoes = {}, nomes = []) {
+// decisoes: { numero: { decisao: 'titular' } } (revisão); nomes: grafias do titular;
+// declarados: números que o titular declarou no termo (null = não houve declaração).
+function avaliarIdentidades(processos, enriquecidos = {}, decisoes = {}, nomes = [], declarados = null) {
+  const listaDeclarada = declarados?.length ? new Set(declarados) : null
   const doTitular = new Set(nomes.map(chaveNome).filter(Boolean))
   const porNumero = new Map()
   for (const p of processos) {
@@ -61,13 +63,14 @@ function avaliarIdentidades(processos, enriquecidos = {}, decisoes = {}, nomes =
     const sinais = porNumero.get(p.numeroCnj)?.sinais ?? []
     const por = s => { if (!sinais.includes(s)) sinais.push(s) }
     if ((p.identificadoPor ?? 'cpf') === 'cpf') por('identificado_por_cpf')
+    if (listaDeclarada?.has(p.numeroCnj) || p.identificadoPor === 'declaracao') por('declarado_pelo_titular')
     if (decisoes[p.numeroCnj]?.decisao === 'titular') por('conferido_na_revisao')
     if (e.cpfNoTexto === 'completo') por('cpf_no_texto')
     if (e.cpfNoTexto === 'parcial') por('cpf_parcial_no_texto')
     if (e.outroCpfJuntoAoNome) por('outro_cpf_junto_ao_nome')
     porNumero.set(p.numeroCnj, { sinais, e })
   }
-  const CONFIRMA = ['identificado_por_cpf', 'conferido_na_revisao', 'cpf_no_texto']
+  const CONFIRMA = ['identificado_por_cpf', 'declarado_pelo_titular', 'conferido_na_revisao', 'cpf_no_texto']
   const confirmado = v => v.sinais.some(s => CONFIRMA.includes(s))
   const outrasPartes = e => new Set((e.partes ?? []).map(x => chaveNome(x.nome)).filter(k => k && !doTitular.has(k)))
   // Advogado em comum com processo confirmado. O DJEN não diz de qual parte é o
@@ -91,7 +94,9 @@ function avaliarIdentidades(processos, enriquecidos = {}, decisoes = {}, nomes =
     const conclusao = confirmado(v) ? 'confirmado'
       : v.sinais.includes('outro_cpf_junto_ao_nome') ? 'homonimo_provavel'
       : v.sinais.some(s => ['cpf_parcial_no_texto', 'advogado_em_comum'].includes(s)) ? 'provavel' : 'sem_sinal'
-    saida[numero] = { conclusao, sinais: v.sinais, ...(v.advogadoEmComum ? { advogadoEmComum: v.advogadoEmComum } : {}) }
+    saida[numero] = { conclusao, sinais: v.sinais, ...(v.advogadoEmComum ? { advogadoEmComum: v.advogadoEmComum } : {}),
+      // Houve declaração e este processo ficou de fora dela: pode ser omissão ou homônimo.
+      ...(listaDeclarada && !v.sinais.includes('declarado_pelo_titular') ? { naoDeclarado: true } : {}) }
   }
   return saida
 }

@@ -57,19 +57,22 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
   if (fontes.judicial?.situacao === 'ok') {
     const vistos = new Set()
     const grupos = { autor: [], reu: [], outros: [] }
-    let possiveisHomonimos = 0, homonimosProvaveis = 0
+    let possiveisHomonimos = 0, homonimosProvaveis = 0, naoDeclarados = 0, soDeclarados = 0, porNome = 0
     for (const p of fontes.judicial.dados.processos) {
       const chave = `${p.numeroCnj}|${normalizarNome(p.polo)}`
       if (vistos.has(chave)) continue
       vistos.add(chave)
       const identidade = identidades[p.numeroCnj]
       // CPF do titular no texto do processo, ou conferência de uma pessoa, encerram a dúvida.
-      const resolvida = identidade?.sinais.some(s => ['cpf_no_texto', 'conferido_na_revisao'].includes(s))
+      const resolvida = identidade?.sinais.some(s => ['cpf_no_texto', 'conferido_na_revisao', 'declarado_pelo_titular'].includes(s))
       const revisarIdentidade = !resolvida && ((Boolean(p.parteNome) && ![nomeReferencia, nomeAutorizado].map(chaveNome).includes(chaveNome(p.parteNome))) ||
         (p.identificadoPor !== undefined && p.identificadoPor !== 'cpf'))
       if (revisarIdentidade) possiveisHomonimos++
       if (revisarIdentidade && identidade?.conclusao === 'homonimo_provavel') homonimosProvaveis++
-      grupos[poloDe(p.polo)].push({ ...p, revisarIdentidade, ...(identidade ? { identidade: identidade.conclusao } : {}) })
+      if (identidade?.naoDeclarado) naoDeclarados++
+      if (p.identificadoPor === 'declaracao') soDeclarados++
+      if (p.identificadoPor === 'nome') porNome++
+      grupos[poloDe(p.polo)].push({ ...p, revisarIdentidade, ...(identidade ? { identidade: identidade.conclusao } : {}), ...(identidade?.naoDeclarado ? { naoDeclarado: true } : {}) })
     }
     const cobertura = fontes.judicial.dados.cobertura
     resumo.judicial = { completo: fontes.judicial.dados.completo, quantidade: vistos.size, ...grupos, ...(cobertura ? { cobertura } : {}) }
@@ -80,6 +83,10 @@ function consolidar(fontes, nomeAutorizado, identidades = {}) {
     }
     if (!fontes.judicial.dados.completo) alerta('judicial', 'cobertura_parcial', 'Nem todas as consultas ou páginas de resultados foram obtidas: a lista pode estar incompleta.')
     if (possiveisHomonimos) alerta('judicial', 'possivel_homonimo', `${possiveisHomonimos} processo(s) com identidade a conferir (achado só pelo nome ou com nome de parte diferente): possível homônimo.`)
+    if (naoDeclarados) alerta('judicial', 'processo_nao_declarado', `${naoDeclarados} processo(s) encontrado(s) não constam da lista declarada pelo titular: omissão ou homônimo, conferir.`)
+    if (soDeclarados) alerta('judicial', 'declarado_nao_encontrado', `${soDeclarados} processo(s) declarado(s) pelo titular não apareceram em nenhuma busca: entraram pela declaração, e a cobertura das buscas é incompleta para este titular.`)
+    // Nome com até duas palavras (fora de/da/dos) é compartilhado por muita gente.
+    if (porNome && chaveNome(nomeAutorizado).split(' ').length <= 2) alerta('judicial', 'nome_curto', 'O nome do titular tem só duas palavras: na busca pelo nome, a chance de homônimo é alta.')
     if (homonimosProvaveis) alerta('judicial', 'homonimo_provavel', `${homonimosProvaveis} processo(s) trazem, junto do nome, o CPF de outra pessoa: provável homônimo. Conferir e, se for o caso, descartar.`)
     const cobrancas = grupos.reu.filter(p => COBRANCA.test(normalizarNome(p.classe)))
     if (cobrancas.length) alerta('judicial', 'reu_em_cobranca', `${cobrancas.length} processo(s) em que o titular é réu em cobrança, execução ou despejo: conferir valor e situação.`)

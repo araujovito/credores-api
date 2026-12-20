@@ -11,7 +11,7 @@ Requer Node.js 22.13 ou mais novo. **Não há dependências externas**: nada de 
 ```bash
 cp .env.exemplo .env
 npm run chaves            # cole as três primeiras linhas no .env; entregue CHAVE_API ao sistema de origem
-npm test                  # 63 testes, incluindo fluxo HTTP e todos os adaptadores
+npm test                  # 65 testes, incluindo fluxo HTTP e todos os adaptadores
 npm start
 ```
 

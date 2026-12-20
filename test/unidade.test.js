@@ -113,3 +113,12 @@ test('backup: cópia consistente, legível como SQLite, e limpeza das cópias an
     assert.equal(fs.statSync(r.destino).mode & 0o777, 0o600)
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('consolidar: nome de duas palavras na busca pelo nome gera alerta de nome curto', () => {
+  const { consolidar } = require('../src/consolidar')
+  const fontes = nome => ({ judicial: { situacao: 'ok', dados: { completo: true, processos: [{ numeroCnj: '0001234-38.2025.8.19.0001', polo: 'Autor', situacao: 'Ativo', identificadoPor: nome }] } } })
+  const tem = (f, n) => consolidar(f, n).alertas.some(a => a.codigo === 'nome_curto')
+  assert.ok(tem(fontes('nome'), 'José da Silva'))
+  assert.ok(!tem(fontes('nome'), 'José Carlos da Silva'))
+  assert.ok(!tem(fontes('cpf'), 'José da Silva'), 'sem busca pelo nome não há o que alertar')
+})

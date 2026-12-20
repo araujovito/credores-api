@@ -41,6 +41,7 @@ Nenhuma consulta é feita sem uma autorização válida cujo escopo cubra as fon
   "ufNascimento": "RJ",
   "finalidade": "Texto da finalidade, igual ao do termo",
   "escopos": ["cadastro", "criminal", "financeiro", "judicial", "dividas"],
+  "processosDeclarados": ["0000000-00.2024.8.19.0001"],
   "concedidaEm": "2026-12-18",
   "validaAte": "2027-03-18",
   "termo": { "tipo": "application/pdf", "base64": "<termo assinado>" }
@@ -121,7 +122,7 @@ Fonte `judicial` com `FONTE_JUDICIAL=processos-rj` (construção própria, RJ): 
 
 Uma parte que falha não derruba as outras: sai `completo: false` e o alerta `tribunal_nao_consultado`. Certidão do TRT1 positiva gera `acao_trabalhista`; a lista dos processos trabalhistas vem pelo nome quando `TRT1` está em `PROCESSOS_RJ_DJEN` (ver docs/JURIDICO.md, item 15). O certificado do TRT1 vem como documento da análise.
 
-Códigos de alerta: `homonimo_provavel`, `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `tribunal_nao_consultado`, `acao_trabalhista`, `reu_em_cobranca`, `somente_autor`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`, `certidao_nao_emitida`, `comprovante_ausente`, `titular_falecido`, `divida_ativa_uniao`, `debito_trabalhista`, `consulta_parcial`.
+Códigos de alerta: `homonimo_provavel`, `processo_nao_declarado`, `declarado_nao_encontrado`, `nome_curto`, `consulta_falhou`, `sem_integracao`, `nome_divergente`, `situacao_cpf`, `cadastro_parcial`, `duplicados`, `total_parcial`, `sem_identificador`, `cobertura_parcial`, `tribunal_nao_consultado`, `acao_trabalhista`, `reu_em_cobranca`, `somente_autor`, `possivel_homonimo`, `processo_nao_e_condenacao`, `certidao_positiva`, `certidao_nao_emitida`, `comprovante_ausente`, `titular_falecido`, `divida_ativa_uniao`, `debito_trabalhista`, `consulta_parcial`.
 
 Na fonte criminal, `dados.resultado` pode ser `nada_consta`, `consta` ou `nao_emitida`. `nao_emitida` significa só que a certidão não saiu online, não que exista registro.
 
@@ -168,7 +169,7 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 
 | `conclusao` | Quando | Efeito |
 |---|---|---|
-| `confirmado` | `identificado_por_cpf` (na origem), `cpf_no_texto` (CPF completo do titular numa publicação do processo) ou `conferido_na_revisao` | deixa de pedir conferência (`revisarIdentidade: false`); entra sozinho no monitoramento |
+| `confirmado` | `identificado_por_cpf` (na origem), `declarado_pelo_titular` (número listado em `processosDeclarados` do termo), `cpf_no_texto` (CPF completo do titular numa publicação do processo) ou `conferido_na_revisao` | deixa de pedir conferência (`revisarIdentidade: false`); entra sozinho no monitoramento |
 | `provavel` | `cpf_parcial_no_texto` (CPF mascarado compatível, `***.456.789-**`) ou `advogado_em_comum` com um processo confirmado | continua pedindo conferência; é apoio para quem decide |
 | `homonimo_provavel` | `outro_cpf_junto_ao_nome`: logo depois do nome do titular vem o CPF de outra pessoa | alerta `homonimo_provavel`; nada é apagado sozinho |
 | `sem_sinal` | nada a favor nem contra | decide quem revisa |
@@ -176,6 +177,8 @@ Com `DATAJUD=ativado`, a análise sai na hora com `"andamentos": { "situacao": "
 - O CPF é procurado em **todas** as publicações do processo, não só nas guardadas. CPFs de terceiros lidos no texto não são guardados, só o resultado.
 - `advogado_em_comum` não conta quando os dois processos têm a mesma parte contrária (o advogado pode ser dela: o DJEN não diz de qual parte é cada advogado).
 - Nenhum sinal além de `confirmado` é prova. Muitas decisões não trazem CPF.
+- **Processos declarados pelo titular.** No registro da autorização, o campo opcional `processosDeclarados` (até 50 números CNJ) guarda o que o próprio titular declarou no termo. Na análise: o declarado que as buscas acharem fica `confirmado`; o declarado que nenhuma busca achar **entra assim mesmo** (`identificadoPor: "declaracao"`, alerta `declarado_nao_encontrado`) e ganha andamentos e publicações; o que for achado fora da lista sai com `naoDeclarado: true` e alerta `processo_nao_declarado` (omissão ou homônimo). Processo declarado não pode ser descartado como homônimo (409 `declarado_pelo_titular`).
+- Alerta `nome_curto`: houve busca pelo nome e o nome do titular tem só duas palavras (fora de/da/dos): chance alta de homônimo.
 
 **Decisão por processo** — `POST /v1/analises/{id}/identidade`
 

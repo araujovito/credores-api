@@ -53,6 +53,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       situacao,
       titular: { cpfMascarado: mascararCpf(dados.cpf), nome: dados.nome },
       finalidade: dados.finalidade,
+      processosDeclarados: dados.processosDeclarados ?? [],
       escopos: JSON.parse(linha.escopos),
       concedidaEm: linha.concedida_em,
       validaAte: linha.valida_ate,
@@ -83,6 +84,17 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const ufNascimento = entrada.ufNascimento == null ? null : String(entrada.ufNascimento).toUpperCase()
     if (ufNascimento !== null && !/^[A-Z]{2}$/.test(ufNascimento)) throw invalido('ufNascimento deve ter 2 letras (ex.: RJ).')
 
+    // Processos que o próprio titular declara no termo (opcional): confirmam a
+    // identidade dos que baterem, entram na análise mesmo que nenhuma busca os
+    // ache, e destacam o que aparecer fora da lista.
+    const brutos = entrada.processosDeclarados ?? []
+    if (!Array.isArray(brutos) || brutos.length > 50) throw invalido('processosDeclarados deve ser uma lista de até 50 números CNJ.')
+    const processosDeclarados = [...new Set(brutos.map(n => {
+      const cnj = analisarNumeroCnj(n)
+      if (cnj.erro) throw invalido(`processosDeclarados: ${cnj.erro}`, 'numero_invalido')
+      return cnj.formatado
+    }))]
+
     const escopos = entrada.escopos
     if (!Array.isArray(escopos) || !escopos.length || escopos.some(e => !FONTES.includes(e)) || new Set(escopos).size !== escopos.length) {
       throw invalido(`escopos deve listar fontes autorizadas, sem repetição, entre: ${FONTES.join(', ')}.`)
@@ -106,7 +118,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     transacao(db, () => {
       db.prepare(`insert into autorizacoes (id, cpf_hmac, dados, escopos, concedida_em, valida_ate, termo_sha256, termo_tipo, termo, registrada_por, registrada_em)
                   values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        id, cpfHmac, cifrarJson(chaveCifra, { cpf, nome, finalidade, nascimento, nomeMae, ufNascimento }, `autorizacao:${id}`),
+        id, cpfHmac, cifrarJson(chaveCifra, { cpf, nome, finalidade, nascimento, nomeMae, ufNascimento, processosDeclarados }, `autorizacao:${id}`),
         JSON.stringify(escopos), concedidaEm, validaAte, termoSha, termo.tipo,
         cifrar(chaveCifra, bytes, `termo:${id}`), operador, config.agora())
       auditar(operador, 'autorizacao.registrada', id, { cpfHmac, escopos, validaAte, termoSha })
@@ -282,8 +294,16 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
         const { documentos, ...semConteudo } = r
         fontesGravadas[fonte] = { ...semConteudo, documentos: docs }
       }
+      // Declarados pelo titular que nenhuma busca achou entram pela declaração:
+      // ganham andamentos e publicações como os demais.
+      const declarados = autorizacao._dados.processosDeclarados ?? []
+      if (fontesGravadas.judicial?.situacao === 'ok' && declarados.length) {
+        const achados = new Set(fontesGravadas.judicial.dados.processos.map(p => p.numeroCnj))
+        const extras = declarados.filter(n => !achados.has(n)).map(n => ({ numeroCnj: n, tribunal: analisarNumeroCnj(n).tribunal, polo: 'Não informado', situacao: 'Não informada', identificadoPor: 'declaracao', origens: ['declaracao'] }))
+        if (extras.length) fontesGravadas.judicial = { ...fontesGravadas.judicial, dados: { ...fontesGravadas.judicial.dados, processos: [...fontesGravadas.judicial.dados.processos, ...extras] } }
+      }
       const { resumo, alertas } = consolidar(fontesGravadas, nome)
-      const resultado = { fontes: fontesGravadas, resumo, alertas, demonstracao: config.modo === 'demonstracao' }
+      const resultado = comIdentidades(id, { fontes: fontesGravadas, resumo, alertas, demonstracao: config.modo === 'demonstracao' })
       db.prepare("update analises set situacao = 'concluida', concluida_em = ?, resultado = ? where id = ?")
         .run(config.agora(), cifrarJson(chaveCifra, resultado, `analise:${id}`), id)
       auditar(operador, 'analise.executada', id, {
@@ -328,7 +348,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const a = db.prepare('select a.id, a.dados from analises n join autorizacoes a on a.id = n.autorizacao_id where n.id = ?').get(id)
     const dados = decifrarJson(chaveCifra, a.dados, `autorizacao:${a.id}`)
     const oficial = r?.fontes?.cadastro?.situacao === 'ok' ? r.fontes.cadastro.dados?.nome : null
-    return { cpf: dados.cpf, nome: dados.nome, nomes: [dados.nome, oficial].filter(Boolean) }
+    return { cpf: dados.cpf, nome: dados.nome, nomes: [dados.nome, oficial].filter(Boolean), declarados: dados.processosDeclarados?.length ? dados.processosDeclarados : null }
   }
 
   // Reavalia a identidade de cada processo (src/identidade.js) com o que há no
@@ -337,7 +357,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
   function comIdentidades(id, r) {
     if (r.fontes?.judicial?.situacao !== 'ok') return r
     const titular = titularDaAnalise(id, r)
-    const identidades = avaliarIdentidades(r.fontes.judicial.dados.processos, r.andamentos?.processos, r.identidades, titular.nomes)
+    const identidades = avaliarIdentidades(r.fontes.judicial.dados.processos, r.andamentos?.processos, r.identidades, titular.nomes, titular.declarados)
     const andamentos = r.andamentos && { ...r.andamentos, processos: Object.fromEntries(Object.entries(r.andamentos.processos ?? {}).map(([n, v]) => [n, identidades[n] ? { ...v, identidade: identidades[n] } : v])) }
     const { resumo, alertas } = consolidar(r.fontes, titular.nome, identidades)
     return { ...r, ...(andamentos ? { andamentos } : {}), resumo, alertas }
@@ -552,12 +572,14 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
       const identidades = { ...(atual.identidades ?? {}) }
       const enriquecidos = { ...(atual.andamentos?.processos ?? {}) }
       let descartados = 0
+      const declaradosDoTitular = new Set(titularDaAnalise(linha.id, atual).declarados ?? [])
       for (const [numero, { cnj, decisao }] of pedidos) {
         const doProcesso = processos.filter(p => p.numeroCnj === numero)
         if (!doProcesso.length) throw invalido(`O processo ${numero} não está nesta análise.`, 'processo_nao_encontrado')
         if (decisao === 'titular') identidades[numero] = { decisao: 'titular', por: operador, em: new Date(config.agora()).toISOString() }
         else {
           if (doProcesso.some(p => (p.identificadoPor ?? 'cpf') === 'cpf')) throw new ErroServico(409, 'identificado_por_cpf', `O processo ${numero} foi identificado pelo CPF do titular: não pode ser descartado como homônimo.`)
+          if (declaradosDoTitular.has(numero)) throw new ErroServico(409, 'declarado_pelo_titular', `O processo ${numero} foi declarado pelo próprio titular: não pode ser descartado como homônimo.`)
           processos = processos.filter(p => p.numeroCnj !== numero)
           delete identidades[numero]
           delete enriquecidos[numero]
@@ -762,7 +784,8 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     const r = decifrarJson(chaveCifra, linha.resultado, `analise:${linha.id}`)
     const judicial = r.fontes?.judicial
     if (judicial?.situacao !== 'ok') return []
-    const identidades = avaliarIdentidades(judicial.dados.processos, r.andamentos?.processos, r.identidades, titularDaAnalise(linha.id, r).nomes)
+    const titular = titularDaAnalise(linha.id, r)
+    const identidades = avaliarIdentidades(judicial.dados.processos, r.andamentos?.processos, r.identidades, titular.nomes, titular.declarados)
     return [...new Set(judicial.dados.processos.filter(p => identidades[p.numeroCnj]?.conclusao === 'confirmado').map(p => p.numeroCnj))]
   }
 
