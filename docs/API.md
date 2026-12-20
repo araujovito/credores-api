@@ -204,7 +204,7 @@ Montado automaticamente com o que a análise já guarda (nada é buscado a mais 
 - `desfecho.tipo`: `acordo`, `desistencia`, `procedente`, `procedente_em_parte`, `improcedente`, `execucao_extinta`, `extinto_sem_merito`. Ausente quando nenhuma decisão lida traz expressão reconhecível.
 - `desfecho.paraOTitular`: `favoravel`, `desfavoravel`, `parcial` ou `indefinido`, pela posição do titular (autor ou réu). Só `procedente`, `improcedente` e `procedente_em_parte` têm leitura direta.
 - `desfecho.base`: `publicacao` (texto do diário, com `trecho`) ou `andamento` (nome do último andamento do DataJud, sem trecho).
-- **É estimativa** por expressões usuais de sentença; vale a decisão mais recente entre as guardadas (`PUBLICACOES_MAX_POR_PROCESSO`). Sem `PUBLICACOES_DJEN`, o desfecho só sai pelo andamento.
+- **É estimativa** por expressões usuais de sentença. É procurado em **todas** as publicações lidas do processo (até 300), não só nas que ficam guardadas; vale a mais recente que traga um desfecho, e dela fica só o trecho. Sem `PUBLICACOES_DJEN`, o desfecho só sai pelo andamento.
 - No acesso do titular, o resumo de processo não confirmado é omitido (traz o nome da outra parte).
 - `resumo.judicial.panorama`: os processos em números e numa frase (`texto`): `total`, `comoAutor`, `comoReu`, `emAndamento`, `encerrados`, `semSituacao`, `identidadeAConferir`, `desfechos` (contagem por tipo), `contraOTitular`, `aFavorDoTitular`. Aparece no topo do relatório.
 

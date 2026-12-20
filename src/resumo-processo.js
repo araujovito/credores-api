@@ -50,7 +50,7 @@ function desfechoDe(publicacoes = [], ultimoMovimento = null, polo = null) {
     for (const [tipo, rotulo, re] of DESFECHOS) {
       const m = re.exec(t)
       if (!m) continue
-      const inicio = Math.max(0, m.index - 60), fim = Math.min(t.length, m.index + m[0].length + 200)
+      const inicio = Math.max(0, m.index - 60), fim = Math.min(t.length, m.index + m[0].length + 200, 100_000)
       const trecho = `${inicio ? '…' : ''}${String(pub.texto).slice(inicio, fim).trim()}${fim < t.length ? '…' : ''}`
       return { tipo, rotulo, paraOTitular: paraOTitular(tipo, polo), base: 'publicacao', data: pub.data ?? null, documento: pub.documento ?? pub.tipo ?? null, trecho }
     }
@@ -74,7 +74,9 @@ function resumirProcessoEmTexto(processo, extra = {}, nomesDoTitular = []) {
   const poloOposto = { Autor: 'Réu', Réu: 'Autor' }[processo.polo]
   const opostos = poloOposto ? outros.filter(x => x.polo === poloOposto) : []
   const contraparte = [...new Map((opostos.length ? opostos : outros).map(x => [chaveNome(x.nome), x.nome])).values()]
-  const desfecho = desfechoDe(extra.publicacoes, extra.ultimoMovimento, processo.polo)
+  // desfechoLido: achado na leitura de todas as publicações do processo (não só das guardadas).
+  const lido = extra.desfechoLido && Object.hasOwn(ROTULO, extra.desfechoLido.tipo) ? { ...extra.desfechoLido, paraOTitular: paraOTitular(extra.desfechoLido.tipo, processo.polo) } : null
+  const desfecho = lido ?? desfechoDe(extra.publicacoes, extra.ultimoMovimento, processo.polo)
 
   const classe = extra.classe ?? processo.classe
   const assuntos = (extra.assuntos ?? []).slice(0, 3)

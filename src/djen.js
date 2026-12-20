@@ -18,6 +18,7 @@ const { sha256 } = require('./cripto')
 // com termo do titular; não é seleção de pessoal). Só entra na busca o
 // tribunal listado na configuração. Ver docs/JURIDICO.md, item 15.
 const { sinaisNoTexto, ocultarCpfsDeTerceiros } = require('./identidade')
+const { desfechoDe } = require('./resumo-processo')
 const { exigirUrlSegura, requisitar, lerJson } = require('./fornecedores/http')
 const { ErroFonte } = require('./fornecedores/contrato')
 const { chaveNome } = require('./cpf')
@@ -185,6 +186,9 @@ function criarDjen(env = {}) {
       }
     }
     const textos = itens.map(i => limparTexto(i.texto)) // uma vez por publicação
+    // Desfecho procurado em TODAS as publicações lidas (a sentença pode ser mais antiga que as guardadas);
+    // fica só o resultado e o trecho, com CPF de terceiro ocultado.
+    const desfecho = desfechoDe(itens.map((i, n) => ({ data: texto(i.data_disponibilizacao, 10) ?? null, documento: texto(i.tipoDocumento, 60) ?? null, tipo: texto(i.tipoComunicacao, 60) ?? null, texto: cpf ? ocultarCpfsDeTerceiros(textos[n], cpf) : textos[n] })))
     return {
       total: itens.length,
       ...(completo ? {} : { totalParcial: true }),
@@ -192,6 +196,7 @@ function criarDjen(env = {}) {
       chaves: itens.map(chaveEstavel),
       // Conferência de identidade em TODAS as publicações, não só nas guardadas; do texto fica só o resultado.
       ...(cpf ? sinaisNoTexto(textos, cpf, nomes) : {}),
+      ...(desfecho ? { desfecho } : {}),
       advogados: [...advogados.values()].slice(0, 15),
       partes: [...partes.values()].slice(0, 30),
       publicacoes: itens.slice(0, maximo).map((i, n) => {

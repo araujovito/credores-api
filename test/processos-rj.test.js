@@ -409,3 +409,28 @@ test('RJ: PROCESSOS_RJ_DJEN=BRASIL busca pelo nome em todos os tribunais numa co
     assert.deepEqual(r.dados.cobertura, [{ tribunal: 'BRASIL', meio: 'nome', situacao: 'ok', quantidade: 2 }])
   } finally { await fechar(s) }
 })
+
+test('publicações do processo: o desfecho é procurado em todas as lidas, não só nas guardadas', async () => {
+  const N = cnj('0100236', '2024', '8', '19', '0001')
+  const s = http.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json')
+    const item = (id, data, tipoDocumento, texto) => ({ ...publicacao(N, 'TJRJ', [['MARINA EXEMPLO', 'A']]), id, data_disponibilizacao: data, tipoDocumento, texto, ativo: true })
+    const itens = [...Array.from({ length: 6 }, (_, i) => item(100 + i, `2025-0${6 - i}-10`, 'Despacho', 'Intime-se.')),
+      item(1, '2024-11-12', 'Sentença', 'Ante o exposto, JULGO IMPROCEDENTE o pedido de JOAO TERCEIRO, CPF 111.444.777-35.')]
+    res.end(JSON.stringify({ status: 'success', count: itens.length, items: itens }))
+  })
+  const url = await ouvir(s)
+  try {
+    const r = await criarDjen({ DJEN_URL: url }).publicacoesDoProcesso(digitos(N), { maximo: 2, cpf: '52998224725', nomes: ['Marina Exemplo'] })
+    assert.equal(r.publicacoes.length, 2)
+    assert.ok(!r.publicacoes.some(p => p.texto.includes('IMPROCEDENTE')), 'a sentença não está entre as guardadas')
+    assert.equal(r.desfecho.tipo, 'improcedente')
+    assert.equal(r.desfecho.data, '2024-11-12')
+    assert.ok(r.desfecho.trecho.includes('[CPF omitido]') && !r.desfecho.trecho.includes('111.444'))
+    const { resumirProcessoEmTexto } = require('../src/resumo-processo')
+    const resumo = resumirProcessoEmTexto({ numeroCnj: N, tribunal: 'TJRJ', polo: 'Réu' }, { publicacoes: r.publicacoes, desfechoLido: r.desfecho }, ['Marina Exemplo'])
+    assert.equal(resumo.desfecho.paraOTitular, 'favoravel', 'o lado é recalculado pela posição do titular')
+    // Valor adulterado no que foi guardado não vira rótulo.
+    assert.equal(resumirProcessoEmTexto({ numeroCnj: N, polo: 'Réu' }, { desfechoLido: { tipo: 'constructor' } }, []).desfecho, undefined)
+  } finally { await fechar(s) }
+})

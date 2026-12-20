@@ -508,7 +508,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
           if (!autorizacaoPermiteJudicial(linha.autorizacao_id)) break
           // Para a conferência de identidade bastam partes, advogados e o resultado da leitura do texto;
           // o texto em si só fica com PUBLICACOES_DJEN ligado.
-          feitos[cnj.formatado] = { ...base, partes: p.partes ?? [], advogados: p.advogados ?? [], cpfNoTexto: p.cpfNoTexto ?? null, outroCpfJuntoAoNome: Boolean(p.outroCpfJuntoAoNome), totalPublicacoes: p.total,
+          feitos[cnj.formatado] = { ...base, partes: p.partes ?? [], advogados: p.advogados ?? [], cpfNoTexto: p.cpfNoTexto ?? null, outroCpfJuntoAoNome: Boolean(p.outroCpfJuntoAoNome), totalPublicacoes: p.total, ...(p.desfecho && config.publicacoes.ativo ? { desfechoLido: p.desfecho } : {}),
             ...(p.totalParcial ? { publicacoesParciais: true } : {}), ...(config.publicacoes.ativo ? { publicacoes: p.publicacoes.map(({ chave, ...x }) => x) } : {}) }
         } catch (e) {
           erro = e instanceof ErroFonte ? e.codigo : 'erro_fornecedor'
@@ -811,7 +811,7 @@ function criarServico({ db, config, fornecedores, datajud = criarDatajud(config.
     // não vão as partes, os advogados nem o texto das decisões desses processos.
     const semTerceiros = a => (!a.andamentos?.processos ? a : { ...a, andamentos: { ...a.andamentos, processos: Object.fromEntries(Object.entries(a.andamentos.processos).map(([n, v]) => {
       if (v.identidade?.conclusao === 'confirmado') return [n, v]
-      const { partes, advogados, publicacoes, resumo, ...resto } = v
+      const { partes, advogados, publicacoes, resumo, desfechoLido, ...resto } = v
       const { advogadoEmComum, ...identidade } = resto.identidade ?? {}
       return [n, { ...resto, ...(resto.identidade ? { identidade } : {}), terceirosOmitidos: true }]
     })) } })
