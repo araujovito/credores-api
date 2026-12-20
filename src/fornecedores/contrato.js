@@ -20,6 +20,9 @@
 //   judicial:   { completo: boolean, processos: [{ numeroCnj, polo, classe, situacao, parteNome }] }
 //               completo=false quando nem todas as páginas foram percorridas.
 //               identificadoPor? 'cpf' | 'nome': como a parte foi ligada ao titular.
+//               tribunal?, origens? ['cpf'|'nome'], ultimaPublicacao? 'AAAA-MM-DD': quando a fonte informa.
+//               cobertura? [{ tribunal, meio: 'cpf'|'nome'|'certidao', situacao: 'ok'|'falha', erro?, quantidade?, certidao? }]
+//                 o que foi consultado e o que falhou; certidao = { consta: boolean, numero?, emitidaEm?, validaAte? }.
 //
 //   dividas:    { pgfn: Parte, trabalhista: Parte }, Parte = { situacao: 'ok'|'falha', consta?, erro?, ... }
 //               pgfn: totalCentavos (null se ilegível); trabalhista: totalProcessos, processos[]
@@ -44,7 +47,11 @@ const VALIDADORES = {
     (r.valorCentavos === null || (Number.isSafeInteger(r.valorCentavos) && r.valorCentavos >= 0))),
   judicial: d => typeof d.completo === 'boolean' && Array.isArray(d.processos) && d.processos.length <= 5000 && d.processos.every(p =>
     texto(p.numeroCnj) && texto(p.polo) && opcional(p.classe, texto) && opcional(p.situacao, texto) && opcional(p.parteNome, texto) &&
-    opcional(p.identificadoPor, v => ['cpf', 'nome'].includes(v))),
+    opcional(p.identificadoPor, v => ['cpf', 'nome'].includes(v)) && opcional(p.tribunal, texto)) &&
+    opcional(d.cobertura, c => Array.isArray(c) && c.length <= 50 && c.every(x =>
+      texto(x?.tribunal) && ['cpf', 'nome', 'certidao'].includes(x.meio) &&
+      ((x.situacao === 'falha' && texto(x.erro)) || x.situacao === 'ok') &&
+      opcional(x.certidao, ce => typeof ce.consta === 'boolean'))),
   dividas: d => ['pgfn', 'trabalhista'].every(k => d[k] && (
     (d[k].situacao === 'falha' && texto(d[k].erro)) ||
     (d[k].situacao === 'ok' && typeof d[k].consta === 'boolean'))) &&

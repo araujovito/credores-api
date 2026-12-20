@@ -63,8 +63,14 @@ function consolidar(fontes, nomeAutorizado) {
       if (revisarIdentidade) possiveisHomonimos++
       grupos[poloDe(p.polo)].push({ ...p, revisarIdentidade })
     }
-    resumo.judicial = { completo: fontes.judicial.dados.completo, quantidade: vistos.size, ...grupos }
-    if (!fontes.judicial.dados.completo) alerta('judicial', 'cobertura_parcial', 'Nem todas as páginas de resultados foram obtidas: a lista pode estar incompleta.')
+    const cobertura = fontes.judicial.dados.cobertura
+    resumo.judicial = { completo: fontes.judicial.dados.completo, quantidade: vistos.size, ...grupos, ...(cobertura ? { cobertura } : {}) }
+    for (const c of cobertura || []) {
+      const como = { cpf: 'pelo CPF', nome: 'pelo nome', certidao: 'da certidão' }[c.meio]
+      if (c.situacao === 'falha') alerta('judicial', 'tribunal_nao_consultado', `A consulta ${como} no ${c.tribunal} falhou (${c.erro}): processos desse tribunal podem estar faltando.`)
+      if (c.certidao?.consta) alerta('judicial', 'acao_trabalhista', `A certidão do ${c.tribunal} é positiva: consta ação trabalhista. A lista não é obtida pelo CPF; ler a certidão e conferir com o titular.`)
+    }
+    if (!fontes.judicial.dados.completo) alerta('judicial', 'cobertura_parcial', 'Nem todas as consultas ou páginas de resultados foram obtidas: a lista pode estar incompleta.')
     if (possiveisHomonimos) alerta('judicial', 'possivel_homonimo', `${possiveisHomonimos} processo(s) com nome de parte diferente: possível homônimo, conferir.`)
     if (vistos.size) alerta('judicial', 'processo_nao_e_condenacao', 'Participação em processo não comprova condenação nem dívida.')
   }

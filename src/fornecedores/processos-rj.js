@@ -1,0 +1,165 @@
+'use strict'
+// Processos no RJ (fonte: judicial) — construção própria, sem fornecedor de
+// base processual. Junta, em paralelo:
+//
+//   Pelo CPF (Infosimples, ~R$ 0,26 cada):
+//     TJRJ  tribunal/tjrj/processo-eproc   lista de processos no eproc
+//     TRF2  tribunal/trf2/processo-eproc   lista de processos no eproc (Justiça Federal RJ/ES)
+//     TRT1  tribunal/trt1/ceat             só a certidão: "tem ou não tem ação"; não traz a lista
+//
+//   Pelo nome (DJEN, gratuito; desligado por padrão):
+//     TJRJ e TRE-RJ                        processos com publicação no diário, inclusive
+//                                          os dos sistemas antigos do TJRJ; exige conferir homônimo
+//
+//   FONTE_JUDICIAL=processos-rj
+//   INFOSIMPLES_TOKEN=...
+//   PROCESSOS_RJ_CPF=TJRJ,TRF2,TRT1           (padrão: os três)
+//   PROCESSOS_RJ_DJEN=TJRJ,TRE-RJ             (padrão: vazio = DJEN desligado; TRT/TST recusados)
+//   TEMPO_LIMITE_MS_JUDICIAL=90000            (recomendado: a Infosimples leva de 15 a 40 s)
+//
+// Uma parte que falha não derruba as outras: ela aparece em "cobertura" com o
+// código do erro e o resultado sai com completo=false. Só quando todas falham
+// a fonte inteira vira falha.
+const { criarCliente, isoDeBr, somaCustos } = require('./infosimples')
+const { ErroFonte } = require('./contrato')
+const { criarDjen, exigirTribunaisPermitidos } = require('../djen')
+const { normalizarNome } = require('../cpf')
+
+const SERVICOS_CPF = {
+  TJRJ: { servico: 'tribunal/tjrj/processo-eproc', lista: 'lista_processos' },
+  TRF2: { servico: 'tribunal/trf2/processo-eproc', lista: 'processos_lista' },
+}
+const texto = (v, max = 300) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined)
+
+// "50012341220248190001" ou já com máscara -> "5001234-12.2024.8.19.0001"
+function mascaraCnj(v) {
+  const d = String(v ?? '').replace(/\D/g, '')
+  if (d.length !== 20) return texto(String(v ?? ''), 50)
+  return `${d.slice(0, 7)}-${d.slice(7, 9)}.${d.slice(9, 13)}.${d[13]}.${d.slice(14, 16)}.${d.slice(16)}`
+}
+
+// autor/reu chegam como texto, lista de textos ou lista de objetos com nome.
+const nomesDe = v => (Array.isArray(v) ? v : v === undefined || v === null ? [] : [v])
+  .flatMap(x => (typeof x === 'string' ? x.split(/\s*(?:;|\n|\be outros?\b)\s*/i) : [x?.nome]))
+  .map(n => texto(n)).filter(Boolean)
+
+// A busca foi pelo CPF: o processo é do titular. O polo vem do nome dele
+// entre autores e réus; se o nome não aparece (ex.: nome abreviado), fica
+// "Não identificado" e o nome do processo não vira parteNome.
+function converterItemCpf(item, tribunal, nomeTitular) {
+  const numeroCnj = mascaraCnj(item?.numero_processo)
+  if (!numeroCnj) return null
+  const alvo = normalizarNome(nomeTitular)
+  const autor = nomesDe(item.autor).find(n => normalizarNome(n) === alvo)
+  const reu = nomesDe(item.reu).find(n => normalizarNome(n) === alvo)
+  const ultimo = texto(item.ultimo_evento)
+  return {
+    numeroCnj,
+    tribunal,
+    polo: autor ? 'Autor' : reu ? 'Réu' : 'Não identificado',
+    ...(texto(item.assunto) ? { classe: texto(item.assunto) } : {}),
+    ...(ultimo ? { situacao: `Último evento: ${ultimo}`.slice(0, 300) } : {}),
+    ...((autor || reu) ? { parteNome: autor || reu } : {}),
+    identificadoPor: 'cpf',
+  }
+}
+
+function listaConfigurada(valor, padrao) {
+  if (valor === undefined) return padrao
+  return String(valor).split(',').map(s => s.trim().toUpperCase()).filter(Boolean)
+}
+
+function criar({ env }) {
+  const porCpf = listaConfigurada(env.PROCESSOS_RJ_CPF, ['TJRJ', 'TRF2', 'TRT1'])
+  for (const t of porCpf) if (!SERVICOS_CPF[t] && t !== 'TRT1') throw new Error(`PROCESSOS_RJ_CPF: tribunal sem serviço por CPF: ${t}`)
+  const porNome = exigirTribunaisPermitidos(listaConfigurada(env.PROCESSOS_RJ_DJEN, []))
+  if (!porCpf.length && !porNome.length) throw new Error('PROCESSOS_RJ_CPF e PROCESSOS_RJ_DJEN vazios: nada a consultar')
+  const cliente = porCpf.length ? criarCliente(env) : null
+  const djen = porNome.length ? criarDjen(env) : null
+  const limiteMs = Number(env.TEMPO_LIMITE_MS_JUDICIAL || env.TEMPO_LIMITE_MS || 90000)
+
+  async function listaPorCpf(tribunal, cpf, nome, signal) {
+    const { servico, lista } = SERVICOS_CPF[tribunal]
+    const r = await cliente.chamar(servico, { cpf }, { signal, limiteMs, aceitar: [612] })
+    const itens = r.code === 612 ? [] : (r.data[0]?.[lista] ?? [])
+    if (!Array.isArray(itens)) throw new ErroFonte('resposta_invalida')
+    return { processos: itens.map(i => converterItemCpf(i, tribunal, nome)).filter(Boolean), custoCentavos: r.custoCentavos }
+  }
+
+  async function certidaoTrt1(cpf, signal) {
+    const r = await cliente.chamar('tribunal/trt1/ceat', { cpf }, { signal, limiteMs })
+    const d = r.data[0] || {}
+    if (typeof d.conseguiu_emitir_certidao_negativa !== 'boolean') throw new ErroFonte('resposta_invalida')
+    const documentos = await cliente.comprovante(r.j, 'certidao-trt1', signal)
+    return {
+      certidao: {
+        consta: !d.conseguiu_emitir_certidao_negativa,
+        ...(texto(d.numero_certidao, 50) ? { numero: texto(d.numero_certidao, 50) } : {}),
+        ...(isoDeBr(d.data_expedicao) ? { emitidaEm: isoDeBr(d.data_expedicao) } : {}),
+        ...(isoDeBr(d.data_validade) ? { validaAte: isoDeBr(d.data_validade) } : {}),
+        ...(texto(d.codigo_autenticidade, 100) ? { codigoValidacao: texto(d.codigo_autenticidade, 100) } : {}),
+      },
+      documentos,
+      custoCentavos: r.custoCentavos,
+    }
+  }
+
+  return {
+    nome: 'processos-rj',
+    async consultar({ cpf, nome, signal }) {
+      const tarefas = [
+        ...porCpf.map(t => ({ tribunal: t, meio: t === 'TRT1' ? 'certidao' : 'cpf', fazer: () => (t === 'TRT1' ? certidaoTrt1(cpf, signal) : listaPorCpf(t, cpf, nome, signal)) })),
+        ...porNome.map(t => ({ tribunal: t, meio: 'nome', fazer: () => djen.buscarPorNome(nome, t, { signal }) })),
+      ]
+      const resultados = await Promise.allSettled(tarefas.map(t => t.fazer()))
+
+      const processos = new Map()
+      const cobertura = []
+      const documentos = []
+      const custos = []
+      let completo = true
+      tarefas.forEach((t, i) => {
+        const r = resultados[i]
+        if (r.status === 'rejected') {
+          completo = false
+          if (Number.isSafeInteger(r.reason?.custoCentavos)) custos.push(r.reason.custoCentavos)
+          cobertura.push({ tribunal: t.tribunal, meio: t.meio, situacao: 'falha', erro: r.reason instanceof ErroFonte ? r.reason.codigo : 'erro_fornecedor' })
+          return
+        }
+        const v = r.value
+        if (Number.isSafeInteger(v.custoCentavos)) custos.push(v.custoCentavos)
+        if (t.meio === 'certidao') {
+          documentos.push(...v.documentos)
+          cobertura.push({ tribunal: t.tribunal, meio: t.meio, situacao: 'ok', certidao: v.certidao })
+          return
+        }
+        if (v.completo === false) completo = false
+        cobertura.push({ tribunal: t.tribunal, meio: t.meio, situacao: 'ok', quantidade: v.processos.length, ...(v.completo === false ? { completo: false } : {}) })
+        for (const p of v.processos) {
+          const chave = p.numeroCnj.replace(/\D/g, '')
+          const anterior = processos.get(chave)
+          // O mesmo processo achado pelo CPF e pelo nome fica como "cpf".
+          if (!anterior) processos.set(chave, { ...p, origens: [t.meio] })
+          else if (!anterior.origens.includes(t.meio)) {
+            anterior.origens.push(t.meio)
+            if (p.identificadoPor === 'cpf') processos.set(chave, { ...anterior, ...p, origens: anterior.origens })
+          }
+        }
+      })
+
+      if (cobertura.every(c => c.situacao === 'falha')) {
+        const erro = new ErroFonte(cobertura[0].erro)
+        if (custos.length) erro.custoCentavos = custos.reduce((a, b) => a + b, 0)
+        throw erro
+      }
+      const custoCentavos = somaCustos(...custos)
+      return {
+        dados: { completo, processos: [...processos.values()], cobertura },
+        documentos,
+        ...(custoCentavos !== undefined ? { custoCentavos } : {}),
+      }
+    },
+  }
+}
+
+module.exports = { criar, mascaraCnj, converterItemCpf }

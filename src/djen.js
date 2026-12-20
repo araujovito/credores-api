@@ -1,0 +1,82 @@
+'use strict'
+// DJEN — Diário de Justiça Eletrônico Nacional (CNJ), API pública de
+// comunicações processuais: https://comunicaapi.pje.jus.br/swagger/djen.yml
+//
+// Busca publicações pelo nome da parte. Gratuita e sem chave, mas:
+// - traz nome e polo da parte, NUNCA o CPF: todo processo achado aqui é
+//   "identificado por nome" e exige conferência de homônimo;
+// - só tem o que foi publicado no diário (no RJ, a partir de 2024/2025);
+// - limita 20 requisições por janela, por IP (HTTP 429: esperar 1 minuto).
+//   Não há nova tentativa automática nem uso de outros IPs para contornar.
+//
+// Resolução CNJ 121/2010, art. 4º, § 1º, II: na Justiça do Trabalho a
+// consulta pública não pode ser feita pelo nome da parte. Por isso tribunais
+// do trabalho (TRT*, TST) são recusados aqui, qualquer que seja a configuração.
+const { exigirUrlSegura, requisitar, lerJson } = require('./fornecedores/http')
+const { ErroFonte } = require('./fornecedores/contrato')
+const { normalizarNome } = require('./cpf')
+
+const POLOS = { A: 'Autor', P: 'Réu' }
+const TRABALHISTA = /^(TRT\d+|TST)$/
+const texto = (v, max = 300) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined)
+
+function exigirTribunaisPermitidos(lista) {
+  for (const t of lista) {
+    if (!/^[A-Z0-9-]{2,10}$/.test(t)) throw new Error(`Tribunal inválido para o DJEN: ${t}`)
+    if (TRABALHISTA.test(t)) throw new Error(`O DJEN não pode ser consultado pelo nome da parte em ${t} (Resolução CNJ 121/2010, art. 4º, § 1º, II).`)
+  }
+  return lista
+}
+
+function criarDjen(env = {}) {
+  const base = exigirUrlSegura(env.DJEN_URL || 'https://comunicaapi.pje.jus.br', 'DJEN_URL')
+  const maxPaginas = Number(env.DJEN_MAX_PAGINAS || 3)
+  if (!Number.isInteger(maxPaginas) || maxPaginas < 1 || maxPaginas > 10) throw new Error('DJEN_MAX_PAGINAS deve ser inteiro entre 1 e 10')
+
+  // Devolve { completo, processos } só com as publicações em que um
+  // destinatário tem exatamente o nome procurado (acentos e caixa ignorados).
+  // A busca do DJEN é aproximada: os demais nomes são descartados em memória.
+  async function buscarPorNome(nome, tribunal, { signal } = {}) {
+    exigirTribunaisPermitidos([tribunal])
+    const alvo = normalizarNome(nome)
+    if (alvo.split(' ').length < 2) throw new ErroFonte('nome_insuficiente')
+    const processos = new Map()
+    let pagina = 1, completo = false
+    while (pagina <= maxPaginas) {
+      const url = new URL('/api/v1/comunicacao', base)
+      url.searchParams.set('nomeParte', nome)
+      url.searchParams.set('siglaTribunal', tribunal)
+      url.searchParams.set('itensPorPagina', '100')
+      url.searchParams.set('pagina', String(pagina))
+      const j = await lerJson(await requisitar(url, { cabecalhos: { 'user-agent': 'credores-api/1.0' }, signal }))
+      if (!Array.isArray(j?.items)) throw new ErroFonte('resposta_invalida')
+      for (const item of j.items) {
+        const numero = texto(item.numeroprocessocommascara, 30)
+        if (!numero) continue
+        const destinatarios = Array.isArray(item.destinatarios) ? item.destinatarios : []
+        const meu = destinatarios.find(d => normalizarNome(d?.nome) === alvo)
+        if (!meu) continue
+        const anterior = processos.get(numero)
+        const data = texto(item.data_disponibilizacao, 10)
+        if (anterior && (anterior.ultimaPublicacao || '') >= (data || '')) continue
+        processos.set(numero, {
+          numeroCnj: numero,
+          tribunal,
+          polo: POLOS[meu.polo] || 'Não identificado',
+          ...(texto(item.nomeClasse) ? { classe: texto(item.nomeClasse) } : {}),
+          ...(texto(item.nomeOrgao) ? { orgao: texto(item.nomeOrgao) } : {}),
+          parteNome: texto(meu.nome),
+          identificadoPor: 'nome',
+          ...(data ? { ultimaPublicacao: data } : {}),
+        })
+      }
+      if (j.items.length < 100) { completo = true; break }
+      pagina++
+    }
+    return { completo, processos: [...processos.values()] }
+  }
+
+  return { nome: 'djen', buscarPorNome }
+}
+
+module.exports = { criarDjen, exigirTribunaisPermitidos }

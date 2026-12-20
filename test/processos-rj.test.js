@@ -1,0 +1,178 @@
+'use strict'
+// Processos no RJ (Infosimples por CPF + DJEN por nome) contra servidores falsos.
+// Campos das respostas conforme a documentação da Infosimples (tjrj/trf2
+// processo-eproc, trt1/ceat) e o formato real do DJEN conferido em 20/12/2026.
+// Nomes e números são fictícios.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const http = require('node:http')
+const processosRj = require('../src/fornecedores/processos-rj')
+const { criarDjen } = require('../src/djen')
+const { validarResposta } = require('../src/fornecedores/contrato')
+const { consolidar } = require('../src/consolidar')
+
+const ouvir = s => new Promise(ok => s.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${s.address().port}`)))
+const fechar = s => new Promise(ok => s.close(ok))
+
+function cnj(n, ano, j, tr, origem) {
+  const dv = String(98n - (BigInt(n + ano + j + tr + origem + '00') % 97n)).padStart(2, '0')
+  return `${n}-${dv}.${ano}.${j}.${tr}.${origem}`
+}
+const P1 = cnj('5001234', '2025', '8', '19', '0001') // TJRJ eproc, achado pelo CPF e pelo nome
+const P2 = cnj('0801111', '2024', '8', '19', '0038') // TJRJ sistema antigo, só no DJEN
+const P3 = cnj('0600123', '2024', '6', '19', '0001') // TRE-RJ, só no DJEN
+const digitos = n => n.replace(/\D/g, '')
+
+function falso({ infosimples = {}, djen = {} } = {}) {
+  const pedidos = []
+  const s = http.createServer((req, res) => {
+    let corpo = ''
+    req.on('data', c => { corpo += c })
+    req.on('end', () => {
+      const url = new URL(req.url, 'http://x')
+      res.setHeader('content-type', 'application/json')
+      if (url.pathname.startsWith('/api/v2/consultas/')) {
+        const servico = url.pathname.replace('/api/v2/consultas/', '')
+        const p = Object.fromEntries(new URLSearchParams(corpo))
+        pedidos.push({ servico, p })
+        const [code, data] = infosimples[servico]?.(p) ?? [612, []]
+        return res.end(JSON.stringify({ code, header: { billable: code === 200 || code === 612, price: code === 200 || code === 612 ? '0.26' : '0.0' }, data, site_receipts: [] }))
+      }
+      if (url.pathname === '/api/v1/comunicacao') {
+        const q = Object.fromEntries(url.searchParams)
+        pedidos.push({ servico: 'djen', p: q })
+        const r = djen[q.siglaTribunal]?.(q)
+        if (r === 429) { res.statusCode = 429; return res.end('{}') }
+        const items = r ?? []
+        return res.end(JSON.stringify({ status: 'success', count: items.length, items }))
+      }
+      res.statusCode = 404; res.end('{}')
+    })
+  })
+  return { s, pedidos }
+}
+
+const publicacao = (numero, tribunal, destinatarios, data = '2026-12-10') => ({
+  numeroprocessocommascara: numero, numero_processo: digitos(numero), siglaTribunal: tribunal, data_disponibilizacao: data,
+  nomeClasse: 'PROCEDIMENTO COMUM CÍVEL', nomeOrgao: '1ª Vara Cível', texto: 'teor que não deve ser guardado',
+  destinatarios: destinatarios.map(([nome, polo]) => ({ nome, polo, comunicacao_id: 1 })),
+})
+
+const env = url => ({ INFOSIMPLES_BASE_URL: `${url}/api/v2/consultas/`, INFOSIMPLES_TOKEN: 'tk', DJEN_URL: url, PROCESSOS_RJ_DJEN: 'TJRJ,TRE-RJ' })
+
+test('RJ: junta CPF (TJRJ, TRF2), certidão do TRT1 e DJEN por nome, sem duplicar', async () => {
+  const f = falso({
+    infosimples: {
+      'tribunal/tjrj/processo-eproc': () => [200, [{ lista_processos: [
+        { numero_processo: digitos(P1), autor: 'BANCO EXEMPLO S A', reu: 'MARINA EXEMPLO', assunto: 'Cobrança', ultimo_evento: 'Citação expedida' },
+      ] }]],
+      'tribunal/trf2/processo-eproc': () => [612, []],
+      'tribunal/trt1/ceat': () => [200, [{ conseguiu_emitir_certidao_negativa: false, numero_certidao: '123/2026', data_expedicao: '20/12/2026', data_validade: '19/01/2027', codigo_autenticidade: 'ABC' }]],
+    },
+    djen: {
+      TJRJ: () => [
+        publicacao(P1, 'TJRJ', [['BANCO EXEMPLO S A', 'A'], ['Marina Exemplo', 'P']]),
+        publicacao(P2, 'TJRJ', [['MARINA EXEMPLO', 'A'], ['LOJA EXEMPLO LTDA', 'P']], '2026-11-01'),
+        publicacao(P2, 'TJRJ', [['MARINA EXEMPLO', 'A'], ['LOJA EXEMPLO LTDA', 'P']], '2026-12-01'),
+        // Homônimo parcial: a busca do DJEN é aproximada, o filtro exige nome igual.
+        publicacao(cnj('0809999', '2023', '8', '19', '0001'), 'TJRJ', [['MARINA EXEMPLO DA SILVA', 'P']]),
+      ],
+      'TRE-RJ': () => [publicacao(P3, 'TRE-RJ', [['MARINA EXEMPLO', 'P']])],
+    },
+  })
+  const url = await ouvir(f.s)
+  try {
+    const a = processosRj.criar({ env: env(url) })
+    const bruto = await a.consultar({ cpf: '52998224725', nome: 'Marina Exemplo' })
+    const r = validarResposta('judicial', bruto, 1e6)
+    const { processos, cobertura, completo } = r.dados
+    assert.equal(completo, true)
+    assert.equal(r.custoCentavos, 78, 'três consultas Infosimples; DJEN é gratuito')
+
+    assert.deepEqual(processos.map(p => p.numeroCnj).sort(), [P1, P2, P3].sort())
+    const p1 = processos.find(p => p.numeroCnj === P1)
+    assert.equal(p1.identificadoPor, 'cpf', 'achado pelo CPF prevalece sobre o nome')
+    assert.deepEqual(p1.origens, ['cpf', 'nome'])
+    assert.equal(p1.polo, 'Réu')
+    assert.equal(p1.situacao, 'Último evento: Citação expedida')
+    const p2 = processos.find(p => p.numeroCnj === P2)
+    assert.equal(p2.identificadoPor, 'nome')
+    assert.equal(p2.polo, 'Autor')
+    assert.equal(p2.ultimaPublicacao, '2026-12-01', 'fica a publicação mais recente')
+    assert.ok(!JSON.stringify(processos).includes('teor'), 'o texto da publicação não é guardado')
+    assert.ok(!JSON.stringify(processos).includes('DA SILVA'), 'homônimo parcial descartado')
+
+    assert.deepEqual(cobertura.map(c => `${c.tribunal}:${c.meio}:${c.situacao}`),
+      ['TJRJ:cpf:ok', 'TRF2:cpf:ok', 'TRT1:certidao:ok', 'TJRJ:nome:ok', 'TRE-RJ:nome:ok'])
+    assert.deepEqual(cobertura[2].certidao, { consta: true, numero: '123/2026', emitidaEm: '2026-12-20', validaAte: '2027-01-19', codigoValidacao: 'ABC' })
+
+    // Pedidos: CPF só para a Infosimples; DJEN só recebe o nome, nunca o CPF.
+    assert.ok(f.pedidos.filter(p => p.servico !== 'djen').every(p => p.p.cpf === '52998224725'))
+    assert.ok(f.pedidos.filter(p => p.servico === 'djen').every(p => p.p.nomeParte === 'Marina Exemplo' && !JSON.stringify(p.p).includes('52998224725')))
+
+    const { resumo, alertas } = consolidar({ judicial: { situacao: 'ok', ...r } }, 'Marina Exemplo')
+    assert.equal(resumo.judicial.quantidade, 3)
+    assert.equal(resumo.judicial.reu.length, 2)
+    const codigos = alertas.map(x => x.codigo)
+    assert.ok(codigos.includes('acao_trabalhista'))
+    assert.ok(codigos.includes('possivel_homonimo'), 'achados só pelo nome pedem conferência')
+    assert.ok(!codigos.includes('tribunal_nao_consultado'))
+  } finally { await fechar(f.s) }
+})
+
+test('RJ: uma parte que falha não derruba as outras; todas falhando, a fonte falha', async () => {
+  const f = falso({
+    infosimples: {
+      'tribunal/tjrj/processo-eproc': () => [612, []],
+      'tribunal/trf2/processo-eproc': () => [605, []],
+      'tribunal/trt1/ceat': () => [200, [{ conseguiu_emitir_certidao_negativa: true }]],
+    },
+    djen: { TJRJ: () => 429, 'TRE-RJ': () => [] },
+  })
+  const url = await ouvir(f.s)
+  try {
+    const r = validarResposta('judicial', await processosRj.criar({ env: env(url) }).consultar({ cpf: '52998224725', nome: 'Marina Exemplo' }), 1e6)
+    assert.equal(r.dados.completo, false)
+    assert.deepEqual(r.dados.cobertura.filter(c => c.situacao === 'falha').map(c => [c.tribunal, c.meio, c.erro]),
+      [['TRF2', 'cpf', 'tempo_esgotado'], ['TJRJ', 'nome', 'limite_fornecedor']])
+    const { alertas } = consolidar({ judicial: { situacao: 'ok', ...r } }, 'Marina Exemplo')
+    assert.equal(alertas.filter(a => a.codigo === 'tribunal_nao_consultado').length, 2)
+    assert.ok(alertas.some(a => a.codigo === 'cobertura_parcial'))
+    assert.ok(!alertas.some(a => a.codigo === 'acao_trabalhista'), 'certidão negativa não gera alerta')
+  } finally { await fechar(f.s) }
+
+  const g = falso({ infosimples: { 'tribunal/tjrj/processo-eproc': () => [601, []] } })
+  const url2 = await ouvir(g.s)
+  try {
+    const a = processosRj.criar({ env: { ...env(url2), PROCESSOS_RJ_CPF: 'TJRJ', PROCESSOS_RJ_DJEN: '' } })
+    await assert.rejects(a.consultar({ cpf: '52998224725', nome: 'Marina Exemplo' }), e => e.codigo === 'credencial_recusada')
+  } finally { await fechar(g.s) }
+})
+
+test('DJEN: recusa Justiça do Trabalho pelo nome (Res. CNJ 121/2010) e nome de uma palavra', async () => {
+  assert.throws(() => processosRj.criar({ env: { INFOSIMPLES_TOKEN: 'tk', PROCESSOS_RJ_DJEN: 'TJRJ,TRT1' } }), /121\/2010/)
+  assert.throws(() => processosRj.criar({ env: { INFOSIMPLES_TOKEN: 'tk', PROCESSOS_RJ_DJEN: 'TST' } }), /121\/2010/)
+  assert.throws(() => processosRj.criar({ env: { INFOSIMPLES_TOKEN: 'tk', PROCESSOS_RJ_CPF: 'TJSP' } }), /sem serviço/)
+  assert.throws(() => processosRj.criar({ env: { PROCESSOS_RJ_CPF: '', PROCESSOS_RJ_DJEN: '' } }), /nada a consultar/)
+  assert.throws(() => processosRj.criar({ env: { PROCESSOS_RJ_CPF: 'TJRJ' } }), /INFOSIMPLES_TOKEN/)
+  // Só DJEN: não precisa de token da Infosimples.
+  assert.equal(processosRj.criar({ env: { PROCESSOS_RJ_CPF: '', PROCESSOS_RJ_DJEN: 'TJRJ' } }).nome, 'processos-rj')
+
+  const d = criarDjen({ DJEN_URL: 'http://127.0.0.1:9' })
+  await assert.rejects(d.buscarPorNome('Marina', 'TJRJ'), e => e.codigo === 'nome_insuficiente')
+  await assert.rejects(d.buscarPorNome('Marina Exemplo', 'TRT1'), /121\/2010/)
+})
+
+test('DJEN: pagina até o limite e marca incompleto quando sobra', async () => {
+  const cheia = Array.from({ length: 100 }, (_, i) => publicacao(cnj(String(1000000 + i), '2025', '8', '19', '0001'), 'TJRJ', [['MARINA EXEMPLO', 'P']]))
+  const f = falso({ djen: { TJRJ: () => cheia } })
+  const url = await ouvir(f.s)
+  try {
+    const r = await criarDjen({ DJEN_URL: url, DJEN_MAX_PAGINAS: '2' }).buscarPorNome('Marina Exemplo', 'TJRJ')
+    assert.equal(r.completo, false)
+    assert.equal(f.pedidos.length, 2)
+    assert.deepEqual(f.pedidos.map(p => p.p.pagina), ['1', '2'])
+    assert.equal(f.pedidos[0].p.itensPorPagina, '100')
+    assert.equal(r.processos.length, 100)
+  } finally { await fechar(f.s) }
+})
