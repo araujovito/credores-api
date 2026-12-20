@@ -114,6 +114,24 @@ O serviço cuida do resto: tempo limite (`signal`), validação da resposta, cif
 - **Limite do DJEN:** 20 requisições por janela, por IP. Sem nova tentativa automática nem troca de IP; 429 vira `limite_fornecedor` só naquele tribunal.
 - **Falha parcial:** cada parte aparece em `cobertura`; só quando todas falham a fonte inteira falha.
 
+#### Falha conhecida: TRF2 por CPF não achou processo existente (20/12/2026)
+
+Teste com titular autorizado que tem processos conhecidos no RJ:
+
+| Processo | Achado pelo CPF (Infosimples) | Achado pelo nome (DJEN) |
+|---|---|---|
+| TRF2, numeração `5xxxxxx-…4.02.5101` (formato eproc), Juizado Especial Federal, ajuizado em 2023, **baixa definitiva em 2025** (DataJud: grau JE, sistema informado "Projudi") | **não** (`tribunal/trf2/processo-eproc` devolveu 612, "nada encontrado") | sim, titular como autora |
+| TJRJ, 2 processos `08xxxxx-…8.19.0206` (PJe), juizados especiais cíveis | não (esperado: o serviço só cobre o eproc do TJRJ) | sim |
+| TJRJ, processo contra operadora de telefonia citado pelo titular | não | não (provável: sem publicação no DJEN desde 2024, ou número/comarca diferentes; não verificado) |
+
+**O que se sabe:** a lista do TRF2 por CPF deixou de fora um processo real, do próprio TRF2 e em numeração de eproc. O DataJud confirma o processo e informa o sistema como Projudi, não eproc.
+
+**Hipóteses, não verificadas:** (1) a consulta pública do eproc do TRF2 por CPF não lista processos baixados/arquivados; (2) processos do Juizado Especial Federal ficam em outro sistema ou em outra base de busca; (3) a consulta pública não mostra o CPF da parte autora nesses processos.
+
+**Consequência:** "nenhum processo" no TRF2 pelo CPF **não** significa que não exista processo federal. O DJEN pelo nome achou este; por isso o padrão recomendado passa a ser incluir o TRF2 também na busca pelo nome (`PROCESSOS_RJ_DJEN=TJRJ,TRF2,TRE-RJ`).
+
+**Para confirmar:** perguntar à Infosimples se `tribunal/trf2/processo-eproc` cobre processos baixados e o Juizado Especial Federal; repetir com outro titular que tenha processo federal ativo.
+
 ### Escavador (judicial)
 
 - **Busca:** `GET /api/v2/envolvido/processos?cpf_cnpj=<cpf>&limit=100`, seguindo `links.next` até `ESCAVADOR_MAX_PAGINAS` (padrão 10, ou seja, até 1.000 processos). Se parar antes do fim, sai `completo: false` e o alerta de cobertura parcial.

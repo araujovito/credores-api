@@ -66,6 +66,7 @@ Feito: fonte `judicial` com `FONTE_JUDICIAL=processos-rj` (Infosimples por CPF +
 - **Monitoramento só pelo DataJud.** Rodar DJEN por nome periodicamente gastaria o limite de 20 requisições e repetiria a conferência de homônimos; fica para quando o volume pedir.
 - **TRF2 fica só pelo CPF** (eproc cobre a Justiça Federal do RJ); o DJEN pode incluí-lo por configuração.
 - **Criminais encerrados (art. 4º, § 1º, I):** o DJEN não diz se o processo criminal terminou; a separação fica com a revisão humana. Ponto para o jurídico.
+- **Falha do TRF2 por CPF (20/12/2026):** num teste real, a Infosimples não achou um processo federal encerrado que o DJEN achou pelo nome. Detalhes e hipóteses em docs/FORNECEDORES.md ("Falha conhecida"). O mesmo teste confirmou a lacuna prevista do TJRJ: os dois processos do PJe só vieram pelo DJEN, e um processo antigo, citado pelo titular, não veio por nenhum dos meios. A busca própria não substitui uma base histórica.
 - **Ainda não visto com dado real:** uma resposta da Infosimples **com** processos. O aceite da Fase 1 continua dependendo de um CPF autorizado com processo conhecido.
 
 ### Fase 1 — Descoberta por CPF com o que já é pago (≈ 1 dia)
