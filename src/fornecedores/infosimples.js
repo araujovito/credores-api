@@ -39,7 +39,8 @@ function criarCliente(env) {
   // exceto os listados em "aceitar" (ex.: 612 quando "nada encontrado" é resposta válida).
   async function chamar(servico, parametros, { signal, limiteMs, aceitar = [] } = {}) {
     // A Infosimples exige timeout >= 15 s; pedimos que desista um pouco antes do nosso limite.
-    const form = new URLSearchParams({ token, timeout: String(Math.max(Math.floor((limiteMs || 60000) / 1000) - 5, 15)) })
+    const limite = Number.isFinite(limiteMs) && limiteMs > 0 ? Math.min(limiteMs, 600000) : 60000
+    const form = new URLSearchParams({ token, timeout: String(Math.max(Math.floor(limite / 1000) - 5, 15)) })
     for (const [k, v] of Object.entries(parametros)) if (v !== undefined && v !== null && v !== '') form.set(k, String(v))
     const r = await requisitar(new URL(servico, base), {
       metodo: 'POST',

@@ -331,3 +331,11 @@ test('desfecho estimado (rodada 5): negações, incidentes, dois pedidos, citaç
   }
   assert.equal(resumirProcessoEmTexto({ numeroCnj: '1', polo: 'Autor' }, { desfechoLido: { tipo: 'procedente', rotulo: 7 } }, []).desfecho.rotulo, 'Pedido procedente')
 })
+
+test('limite de tempo: módulo pago não aceita menos de 20 s (o serviço desistiria antes da resposta, já cobrada)', () => {
+  const { carregarConfig } = require('../src/config')
+  const base = { MODO: 'producao', CHAVE_CIFRA: Buffer.alloc(32, 1).toString('base64'), CHAVE_HMAC: Buffer.alloc(32, 2).toString('base64'), CHAVES_API_SHA256: 'a'.repeat(64), BANCO: ':memory:', FONTE_CADASTRO: 'infosimples-receita-cpf', INFOSIMPLES_TOKEN: 'tk' }
+  assert.throws(() => carregarConfig({ ...base, TEMPO_LIMITE_MS_CADASTRO: '15000' }), /TEMPO_LIMITE_MS_CADASTRO/)
+  assert.equal(carregarConfig({ ...base, TEMPO_LIMITE_MS: '15000' }).tempoLimitePorFonte.cadastro, 90000)
+  assert.equal(carregarConfig({ ...base, TEMPO_LIMITE_MS_CADASTRO: '20000' }).tempoLimitePorFonte.cadastro, 20000)
+})

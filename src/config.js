@@ -82,8 +82,12 @@ function carregarConfig(env = process.env) {
     // Fontes lentas (ex.: emissão de certidão) podem ter limite próprio.
     // Módulos que passam pela Infosimples levam de 15 a 40 s: sem limite
     // próprio definido, o padrão deles é 90 s (com 15 s toda consulta estouraria, já cobrada).
-    tempoLimitePorFonte: Object.fromEntries(FONTES.map(f => [f, inteiro(env, `TEMPO_LIMITE_MS_${f.toUpperCase()}`,
-      /^(infosimples|processos-rj)/.test(env[`FONTE_${f.toUpperCase()}`] || '') ? 90000 : inteiro(env, 'TEMPO_LIMITE_MS', 15000, 100, 120000), 100, 600000)])),
+    // O mínimo deles é 20 s: a Infosimples não aceita desistir antes de 15 s, e com menos o serviço
+    // abandonaria a consulta antes da resposta, que é cobrada do mesmo jeito.
+    tempoLimitePorFonte: Object.fromEntries(FONTES.map(f => {
+      const pago = /^(infosimples|processos-rj)/.test(env[`FONTE_${f.toUpperCase()}`] || '')
+      return [f, inteiro(env, `TEMPO_LIMITE_MS_${f.toUpperCase()}`, pago ? 90000 : inteiro(env, 'TEMPO_LIMITE_MS', 15000, 100, 120000), pago ? 20000 : 100, 600000)]
+    })),
     // DataJud responde em 15 a 50 s: limite próprio, folgado.
     tempoLimiteDatajudMs: inteiro(env, 'TEMPO_LIMITE_MS_DATAJUD', 90000, 100, 600000),
     // Monitoramento (DataJud): cada processo é verificado de novo depois de
